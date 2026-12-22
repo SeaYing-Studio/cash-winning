@@ -115,4 +115,12 @@ router.get('/rules', async (req, res) => {
   try { ok(res, await dao.listRules()); } catch (e) { fail(res, e); }
 });
 
+/* 设置与备份：导入会替换全部数据，前端需二次确认 */
+router.post('/import', async (req, res) => {
+  try { ok(res, await dao.importData(req.body)); } catch (e) { fail(res, e); }
+});
+router.post('/clear', async (req, res) => {
+  try { await dao.clearAll(); ok(res, { cleared: true }); } catch (e) { fail(res, e); }
+});
+
 export default router;

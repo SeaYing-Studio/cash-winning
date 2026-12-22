@@ -28,5 +28,7 @@ export const api = {
   scans: () => req('/scans'),
   addScan: s => req('/scans', { method: 'POST', body: s }),
   stats: () => req('/stats'),
-  rules: () => req('/rules')
+  rules: () => req('/rules'),
+  importData: data => req('/import', { method: 'POST', body: data }),
+  clearAll: () => req('/clear', { method: 'POST', body: {} })
 };

@@ -119,6 +119,33 @@ export function decodeCode(raw) {
 }
 
 /** 期号推算：按彩种开奖周期生成某月内的期号（推算值，仅供参考） */
+/** 按开奖日推算任意日期区间内的期号（推算值，非官方真实期号）。
+ *  from/to 为 Date；用于「本周期号」快捷条与「月份→期号」二级联动。 */
+export function periodsInRange(gameCode, from, to) {
+  const rules = {
+    ssq: { days: [2, 4, 0], fmt: 'full' },
+    dlt: { days: [1, 3, 6], fmt: 'short' },
+    fc3d: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'full' },
+    pl3: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'full' }
+  };
+  const rule = rules[gameCode] || rules.ssq;
+  const y = from.getFullYear();
+  let seq = 0;
+  const d0 = new Date(y, 0, 1);
+  while (d0 < from) { if (rule.days.includes(d0.getDay())) seq++; d0.setDate(d0.getDate() + 1); }
+  const out = [];
+  const d = new Date(from);
+  while (d <= to) {
+    if (rule.days.includes(d.getDay())) {
+      seq++;
+      const n = String(seq).padStart(3, '0');
+      out.push(rule.fmt === 'short' ? String(d.getFullYear()).slice(2) + n : String(d.getFullYear()) + n);
+    }
+    d.setDate(d.getDate() + 1);
+  }
+  return out;
+}
+
 export function periodsForMonth(gameCode, year, month) {
   const rules = {
     ssq: { days: [2, 4, 0], fmt: 'full' },

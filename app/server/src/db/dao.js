@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { query, execute } from './oracle.js';
 
 const lower = row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]));
@@ -119,9 +120,9 @@ export async function listScans() {
 export async function insertScan(s) {
   await execute(
     `INSERT INTO T_SCAN (ID,RAW_CODE,CODE_TYPE,DECODED_TYPE,DECODED_TEXT,TICKET_ID,SCANNED_AT)
-     VALUES (:id,:raw,:codeType,:decodedType,:decodedText,:ticketId,SYSDATE)`,
+     VALUES (:id,:rawCode,:codeType,:decodedType,:decodedText,:ticketId,SYSDATE)`,
     {
-      id: s.id, raw: s.rawCode, codeType: s.codeType, decodedType: s.decodedType,
+      id: s.id, rawCode: s.rawCode, codeType: s.codeType, decodedType: s.decodedType,
       decodedText: s.decodedText, ticketId: s.ticketId || null
     }
   );
@@ -135,4 +136,30 @@ export async function listRules() {
     gameCode: r.game_code, levelName: r.level_name,
     conditionExpr: r.condition_expr, fixedAmount: r.fixed_amount, sortNo: r.sort_no
   }));
+}
+
+/* ---------- 备份：清空与导入（设置与备份页用） ---------- */
+export async function clearAll() {
+  // 顺序：先删子表再删主表，避免外键/残留
+  await execute('DELETE FROM T_QUERY');
+  await execute('DELETE FROM T_SCAN');
+  await execute('DELETE FROM T_TICKET');
+  await execute('DELETE FROM T_DRAW');
+}
+
+export async function importData(data) {
+  if (!data || typeof data !== 'object') throw new Error('备份格式不正确');
+  for (const k of ['tickets', 'draws', 'queries', 'scans']) {
+    if (data[k] && !Array.isArray(data[k])) throw new Error(k + ' 应为数组');
+  }
+  const uid = () => randomUUID().replace(/-/g, '');
+  await clearAll();
+  for (const t of data.tickets || []) await insertTicket({ ...t, id: t.id || uid() });
+  for (const d of data.draws || []) await upsertDraw({ ...d, id: d.id || uid() });
+  for (const q of data.queries || []) await insertQuery({ ...q, id: q.id || uid() });
+  for (const s of data.scans || []) await insertScan({ ...s, id: s.id || uid() });
+  return {
+    tickets: (data.tickets || []).length, draws: (data.draws || []).length,
+    queries: (data.queries || []).length, scans: (data.scans || []).length
+  };
 }
