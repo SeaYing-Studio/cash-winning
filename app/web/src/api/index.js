@@ -1,0 +1,32 @@
+/** 统一 API 客户端：所有数据走后端，不再用 localStorage */
+async function req(path, options = {}) {
+  const opt = { ...options };
+  if (opt.body && typeof opt.body !== 'string') {
+    opt.body = JSON.stringify(opt.body);
+    opt.headers = { 'Content-Type': 'application/json', ...(opt.headers || {}) };
+  }
+  const res = await fetch('/api' + path, opt);
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || '请求失败');
+  return json.data;
+}
+
+export const api = {
+  meta: () => req('/meta'),
+  periods: (game, year, month) => req(`/periods?game=${game}&year=${year}&month=${month}`),
+  tickets: () => req('/tickets'),
+  addTicket: t => req('/tickets', { method: 'POST', body: t }),
+  delTicket: id => req('/tickets/' + id, { method: 'DELETE' }),
+  draws: () => req('/draws'),
+  getDraw: (g, p) => req(`/draws/${g}/${p}`),
+  saveDraw: d => req('/draws', { method: 'POST', body: d }),
+  delDraw: id => req('/draws/' + id, { method: 'DELETE' }),
+  query: ticketId => req('/query', { method: 'POST', body: { ticketId } }),
+  preview: payload => req('/preview', { method: 'POST', body: payload }),
+  queries: () => req('/queries'),
+  decode: raw => req('/decode', { method: 'POST', body: { raw } }),
+  scans: () => req('/scans'),
+  addScan: s => req('/scans', { method: 'POST', body: s }),
+  stats: () => req('/stats'),
+  rules: () => req('/rules')
+};

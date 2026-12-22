@@ -1,0 +1,17 @@
+node_modules/
+.DS_Store
+*.log
+.thumbs.db
+
+# WorkBuddy 本地工作记录（含环境与个人偏好，不入库）
+.workbuddy/
+
+# Oracle 客户端运行时（163MB，本机隔离部署，不入库）
+.runtime/
+*.zip
+
+# 前端构建产物
+app/web/dist/
+
+# 本地配置（含口令）
+app/server/.env

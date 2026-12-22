@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#D83B5B">
+  <meta name="description" content="彩票号码查询匹配小工具 · 移动端：扫码识票、号码录入、历次录入、查询结果、统计报表">
+  <title>中奖号码查询 · 移动端</title>
+  <link rel="stylesheet" href="css/style.css?v=4">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- 实心填充图标体系，参考 hcdms-ui-h5 SvgIcon（24x24 viewBox，fill:currentColor） -->
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 3h7v2H5v5H3V3zm11 0h7v7h-2V5h-5V3zM3 14h2v5h5v2H3v-7zm16 0h2v7h-7v-2h5v-5zM7 7h10v2H7V7zm0 4h10v2H7v-2zm0 4h7v2H7v-2z"/></symbol>
+  <symbol id="i-in" viewBox="0 0 24 24"><path d="M12 2 2 12h3v8a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1v-8h3L12 2z"/></symbol>
+  <symbol id="i-db" viewBox="0 0 24 24"><path d="M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm-2 11h-3v3h-4v-3H7v-4h3V7h4v3h3v4z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5 9.2h3V19H5V9.2zm5.6-4.2h2.8V19h-2.8V5zm5.6 8H19v6h-2.8v-6z"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4zM9 2 7.17 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3.17L15 2H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41L9 16.17z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M17.65 6.35A8 8 0 1 0 20 12h-2.05A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h8V3l-3.35 3.35z"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12.34 2.02a10 10 0 1 0 9.64 12.53A8 8 0 0 1 12.34 2.02z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zm0 8a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm-1-15h2v4h-2V0zm0 19h2v4h-2v-4zM0 11h4v2H0v-2zm19 0h5v2h-5v-2zM4.22 5.64l1.41-1.41 2.83 2.83-1.41 1.41-2.83-2.83zm11.31 11.31 1.41-1.41 2.83 2.83-1.41 1.41-2.83-2.83zM4.22 18.36l2.83-2.83 1.41 1.41-2.83 2.83-1.41-1.41zM17.66 6.34l1.41 1.41-2.83 2.83-1.41-1.41 2.83-2.83z"/></symbol>
+</svg>
+
+<div class="app">
+  <header class="topbar">
+    <div class="nav-left"><span class="logo">彩</span></div>
+    <div class="nav-title" id="pageTitle">扫码识票</div>
+    <div class="nav-right">
+      <button class="theme-btn" onclick="toggleTheme()" title="切换深浅主题" aria-label="切换深浅主题"><svg class="ic18"><use id="themeIcon" href="#i-moon"/></svg></button>
+    </div>
+  </header>
+
+  <main class="content">
+    <!-- 扫码识票 -->
+    <section class="page active" id="page-scan">
+      <div class="alert a-info"><b>关于扫码识票：</b>票面条码/二维码解出的是票号/序列号，<b>不是投注号码</b>。号码仍需手动录入（二期可做拍照 OCR 识别）。</div>
+      <div class="card">
+        <div class="card-t">识别票面码</div>
+        <div class="scan-input-row">
+          <input class="inp" id="scanInput" placeholder="扫码 / 粘贴码串" autocomplete="off">
+          <button class="btn btn-p" onclick="doScan()">解析</button>
+        </div>
+        <div class="scan-actions">
+          <button class="btn" onclick="openCamera()"><svg class="ic14"><use href="#i-cam"/></svg>摄像头扫码</button>
+        </div>
+        <video id="cam" class="cam" playsinline muted style="display:none"></video>
+        <div class="demo-wrap">
+          <div class="demo-lb">演示码（点击体验解码）</div>
+          <div class="demo-chips" id="demoChips"></div>
+        </div>
+      </div>
+      <div id="scanResult"></div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">识票记录</div><div class="card-sub" id="scanCount"></div></div>
+        <div class="rec-list" id="scanList"></div>
+      </div>
+    </section>
+
+    <!-- 号码录入 -->
+    <section class="page" id="page-entry">
+      <div class="card">
+        <div class="card-t">选择彩种</div>
+        <div class="game-tabs" id="gameTabs"></div>
+      </div>
+      <div class="card">
+        <div class="row2">
+          <div class="col"><label class="fl">期号</label><input class="inp" id="entryPeriod" placeholder="如 2024150" autocomplete="off"></div>
+          <div class="col sm"><label class="fl">金额(元)</label><input class="inp" id="entryAmount" value="2" inputmode="numeric"></div>
+        </div>
+        <div class="ball-sec">
+          <label class="fl" id="frontLabel"></label>
+          <div class="balls" id="frontBalls"></div>
+        </div>
+        <div class="ball-sec" id="backArea">
+          <label class="fl" id="backLabel"></label>
+          <div class="balls" id="backBalls"></div>
+        </div>
+        <div class="picked-hint" id="pickedHint"></div>
+        <details class="rules"><summary>奖级规则与号码范围</summary><div class="kv" id="gameInfo"></div></details>
+        <div class="btn-row">
+          <button class="btn" onclick="clearEntry()">清空</button>
+          <button class="btn" onclick="saveTicket()">仅保存</button>
+          <button class="btn btn-p" onclick="saveAndQuery()">保存并查询</button>
+        </div>
+      </div>
+      <div id="entryResult"></div>
+    </section>
+
+    <!-- 历次录入 -->
+    <section class="page" id="page-tickets">
+      <div class="card filter-card">
+        <div class="row2">
+          <div class="col"><label class="fl">彩种</label><select class="inp" id="filterGame"></select></div>
+          <div class="col"><label class="fl">期号</label><input class="inp" id="filterPeriod" placeholder="含期号" autocomplete="off" oninput="renderTickets()"></div>
+        </div>
+      </div>
+      <div id="ticketList"></div>
+    </section>
+
+    <!-- 查询结果 -->
+    <section class="page" id="page-queries">
+      <div class="list-head"><span>查询记录</span><span class="card-sub" id="queryCount"></span></div>
+      <div id="queryList"></div>
+    </section>
+
+    <!-- 统计报表 -->
+    <section class="page" id="page-stats">
+      <div class="stat-grid" id="statCards"></div>
+      <div class="card">
+        <div class="card-t">各彩种录入票数</div>
+        <div id="gameBars"></div>
+      </div>
+      <div class="card">
+        <div class="card-t">各彩种已中固定奖金</div>
+        <div id="prizeBars"></div>
+      </div>
+      <div class="card">
+        <div class="card-t">数据管理</div>
+        <div class="btn-row">
+          <button class="btn" onclick="exportData()">导出备份</button>
+          <label class="btn file-btn">导入备份<input type="file" accept="application/json" onchange="importData(this)"></label>
+        </div>
+        <div class="hint">与电脑版共用本地数据，一端录入另一端可见（刷新后生效）。</div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" role="tablist" aria-label="主导航">
+    <div class="tab-track">
+      <span class="tab-pill" id="tabPill" aria-hidden="true"></span>
+      <div class="tab active" data-page="scan"><svg class="tab-ic"><use href="#i-scan"/></svg><span>扫码识票</span></div>
+      <div class="tab" data-page="entry"><svg class="tab-ic"><use href="#i-in"/></svg><span>号码录入</span></div>
+      <div class="tab" data-page="tickets"><svg class="tab-ic"><use href="#i-db"/></svg><span>历次录入</span></div>
+      <div class="tab" data-page="queries"><svg class="tab-ic"><use href="#i-search"/></svg><span>查询结果</span></div>
+      <div class="tab" data-page="stats"><svg class="tab-ic"><use href="#i-chart"/></svg><span>统计报表</span></div>
+    </div>
+  </nav>
+</div>
+
+<div class="mask" id="mask" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="modal-h"><span id="modalTitle">提示</span><span class="x" onclick="closeModal()">×</span></div>
+    <div class="modal-b" id="modalBody"></div>
+  </div>
+</div>
+
+<script src="data/seed.js?v=1"></script>
+<script src="js/store.js?v=1"></script>
+<script src="js/engine.js?v=1"></script>
+<script src="js/app.js?v=3"></script>
+</body>
+</html>

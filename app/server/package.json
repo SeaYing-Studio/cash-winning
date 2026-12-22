@@ -1,0 +1,16 @@
+{
+  "name": "lotto-query-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "彩票号码查询匹配小工具 - 本地后端服务",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test:db": "node src/db/test-connection.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "oracledb": "^6.10.0"
+  }
+}
