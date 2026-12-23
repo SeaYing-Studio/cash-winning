@@ -45,6 +45,15 @@
 
 `data/seed.js` 的 `window.SEED_NOTICE` 提供一份与正式版 `noticeModel()` 结构完全一致的示例（取自官网某期公开开奖结果），`js/store.js` 对旧 localStorage 做兼容迁移；`js/app.js` 的 `renderNotice()` 按同一套字段渲染。`css/style.css` 的 `.notice-*` 样式全部走语义变量，8 套风格下均可用。**原型不联网**，卡片底部明确标注示例数据；正式版由后端随「获取本期开奖结果 / 同步最近 N 期」从官网接口抓取并存入 Oracle `T_DRAW.NOTICE_JSON`，详见 `../app/README.md` 的 V0.8 章节。
 
+## V0.9 界面与交互细节
+
+与正式版 1:1 同步的四条展示调整：
+
+- **已存开奖数据**：卡片头「每页显示」下拉（5 / 10 / 20 / 50 / 全部，**默认 10 条**）+ 上一页 / 页码 / 下一页，偏好存 `localStorage`（`lotto_draw_pagesize_v1`）；`js/app.js` 的 `onDrawPageSize()` / `drawPageTo()` 负责切片与页码更新。
+- **生成留痕**：任一行双击弹窗查看该次生成的全部组号码（读 `DB.luckyGens[].groups`，用 `showBalls()` 渲染，见 `viewLuckyGen()`）；生成组数下拉由 3/5/8/10 改为 **1–10**，`js/lucky.js` 的 `generateLucky()` clamp 上限同步 20→10。
+- **添加/编辑开奖数据**：「期号（自定义输入）」移入与「彩种 / 期号来源」同一 `.row`（`#periodManual` 作为第三个 `.col`），仅手工输入模式显示。
+- **基本走势图**：`css/style.css` 中 `.trend-wrap` 与 `table.trend` 行高、内边距、字号、号码球、连线加大，区域上下更舒展；横向仍可滚动。
+
 ## 关于扫码解码
 
 彩票票面编码规则官方未公开。扫码解码**只能得到票号/序列号/特征码，不能直接解出投注号码**。投注号码需手动点选录入；拍照 OCR 识别作为后续阶段。

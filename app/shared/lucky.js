@@ -123,7 +123,7 @@ export function generateLucky(opt) {
   if (!g) throw new Error('未知彩种');
   const luckies = (opt.luckyNumbers || []).map(Number).filter(n => Number.isInteger(n));
   const factors = resolveFactors(opt.rules, opt.date || new Date());
-  const count = Math.max(1, Math.min(20, Number(opt.count) || 5));
+  const count = Math.max(1, Math.min(10, Number(opt.count) || 5));   // 生成组数 1–10
   const salt = opt.salt || String(Math.random());
   // 「本次种子数」是 manual 规则：改动它即改变规则因子文本，从而改变本次随机种子
   const seedFactor = factors.list.find(x => x.key === 'seed');

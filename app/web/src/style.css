@@ -232,26 +232,26 @@ label.fl{font-size:12.5px;color:var(--text2);display:block;margin-bottom:5px}
 .src-card b{font-size:12.5px}
 .src-card .meta{margin-top:3px;line-height:1.5}
 
-/* ---- V0.6 基本走势图 ---- */
-.trend-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface)}
-table.trend{border-collapse:collapse;width:auto;min-width:100%;font-size:10px;font-variant-numeric:tabular-nums}
-table.trend th,table.trend td{border:1px solid var(--line);padding:2px 3px;text-align:center;white-space:nowrap;height:22px;min-width:22px;color:var(--text2)}
-table.trend th{background:var(--surface-3);color:var(--text2);font-weight:600;font-size:10px}
+/* ---- V0.6 基本走势图（V0.9：加大行高、内边距与号码球，上下更舒展） ---- */
+.trend-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);padding:6px 4px}
+table.trend{border-collapse:collapse;width:auto;min-width:100%;font-size:11px;font-variant-numeric:tabular-nums}
+table.trend th,table.trend td{border:1px solid var(--line);padding:5px 4px;text-align:center;white-space:nowrap;height:32px;min-width:26px;color:var(--text2)}
+table.trend th{background:var(--surface-3);color:var(--text2);font-weight:600;font-size:11px}
 table.trend th.area-f{background:#FDECEA;color:var(--on-bad)}
 table.trend th.area-b{background:#E9F1FC;color:#1B5EA8}
-table.trend td.period{font-family:Consolas,monospace;font-size:10px;background:var(--surface-2);position:sticky;left:0;z-index:1}
-table.trend td.nums{font-family:Consolas,monospace;font-size:9.5px;color:var(--muted);min-width:112px;text-align:left;padding-left:5px;position:sticky;left:62px;z-index:1;background:var(--surface-2)}
+table.trend td.period{font-family:Consolas,monospace;font-size:11px;background:var(--surface-2);position:sticky;left:0;z-index:1}
+table.trend td.nums{font-family:Consolas,monospace;font-size:10.5px;color:var(--muted);min-width:112px;text-align:left;padding-left:5px;position:sticky;left:62px;z-index:1;background:var(--surface-2)}
 table.trend td.sep{border-left:2px solid var(--border)}
-.tb-ball{display:inline-flex;width:18px;height:18px;border-radius:50%;align-items:center;justify-content:center;color:#fff;font-size:9.5px;font-weight:600;line-height:1}
+.tb-ball{display:inline-flex;width:22px;height:22px;border-radius:50%;align-items:center;justify-content:center;color:#fff;font-size:10.5px;font-weight:600;line-height:1}
 .tb-ball.red{background:var(--ball-red)}
 .tb-ball.blue{background:var(--ball-blue)}
 .tb-ball.digit{background:var(--ball-digit);border-radius:3px}
-.tb-omit{color:var(--tb-omit);font-size:9.5px}
+.tb-omit{color:var(--tb-omit);font-size:10.5px}
 .tb-cont{position:relative}
-.tb-cont::after{content:"";position:absolute;left:50%;bottom:-5px;width:1px;height:8px;background:var(--tb-line);transform:translateX(-50%);z-index:2}
+.tb-cont::after{content:"";position:absolute;left:50%;bottom:-8px;width:1px;height:14px;background:var(--tb-line);transform:translateX(-50%);z-index:2}
 table.trend tr:nth-child(even) td{background:var(--surface-2)}
 table.trend td.stat-lb{background:var(--surface-3);font-weight:600;color:var(--text2)}
-.stat-tbl td{font-size:10px}
+.stat-tbl td{font-size:11px}
 
 /* ---- V0.6 幸运号码 ---- */
 .lucky-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;min-height:26px}
@@ -276,6 +276,16 @@ table.trend td.stat-lb{background:var(--surface-3);font-weight:600;color:var(--t
 .gen-card .ball{width:24px;height:24px;font-size:10.5px}
 .gen-card .ball.digit{border-radius:4px;width:26px;height:26px}
 .gen-factors{font-size:11px;color:var(--text2);background:var(--primary-ll);border:1px solid var(--info-line);padding:8px 10px;border-radius:var(--r-sm);margin-top:10px;line-height:1.7}
+
+/* V0.9 生成留痕：双击行查看该次生成的详细保存号码 */
+.gen-row{cursor:pointer}
+.gen-row:hover{background:var(--primary-ll)}
+.gen-detail{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:10px}
+.gen-detail .gen-card{padding:8px 10px}
+.gen-detail .gen-card .gh{margin-bottom:6px}
+.gen-detail .balls{gap:4px}
+.gen-detail .ball{width:22px;height:22px;font-size:10px}
+.gen-detail .ball.digit{width:22px;height:22px;border-radius:4px}
 
 /* 开奖数据页前区：单行铺满，窗口变窄时自适应折行 */
 .balls.wide{gap:5px}

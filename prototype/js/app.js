@@ -10,6 +10,9 @@
   let curGame='ssq',selF=[],selB=[],entryPeriod='',entryAmount='2',entryResult=null;
   let drawGame='ssq',drawSelF=[],drawSelB=[],drawPeriod='',editDrawId=null;
   let periodMode='auto',drawMonth='';
+  /* 已存开奖数据：显示行数可设置，默认 10 条；偏好存在浏览器本地 */
+  const DRAW_PAGE_KEY='lotto_draw_pagesize_v1';
+  let drawPageSize=Number(localStorage.getItem(DRAW_PAGE_KEY))||10,drawPage=1;
   let scanDecodeResult=null;
   let expandedTicketId=null;
   let luckyRulesDraft=null,luckyResult=null,luckyPicked=[];
@@ -234,11 +237,31 @@
         hint.textContent='请先选择或输入期号，再点选开奖号码。';
       }
     }
-    const rows=DB.draws.map(d=>`<tr><td>${gameName(d.gameCode)}</td><td>${esc(d.period)}</td><td class="mono">${fmtNums(d.numbers.front)}${d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):''}</td><td class="meta">${esc(d.createdAt)}${d.notice?'<div class="src-line"><span class="badge b-info">含通报</span><span>'+esc(d.drawDate||'')+(d.drawDate?' 开奖':'')+'</span></div>':''}</td><td><button class="btn btn-sm" onclick="viewNotice('${d.id}')">通报</button> <button class="btn btn-sm" onclick="editDraw('${d.id}')">编辑</button> <button class="btn btn-sm" onclick="delDraw('${d.id}')">删除</button></td></tr>`).join('');
-    document.getElementById('drawCount').textContent=DB.draws.length+' 期';
+    const pageSize=drawPageSize||0;
+    const pages=pageSize?Math.max(1,Math.ceil(DB.draws.length/pageSize)):1;
+    if(drawPage>pages)drawPage=pages;
+    const start=pageSize?(drawPage-1)*pageSize:0;
+    const visible=pageSize?DB.draws.slice(start,start+pageSize):DB.draws;
+    const rows=visible.map(d=>`<tr><td>${gameName(d.gameCode)}</td><td>${esc(d.period)}</td><td class="mono">${fmtNums(d.numbers.front)}${d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):''}</td><td class="meta">${esc(d.createdAt)}${d.notice?'<div class="src-line"><span class="badge b-info">含通报</span><span>'+esc(d.drawDate||'')+(d.drawDate?' 开奖':'')+'</span></div>':''}</td><td><button class="btn btn-sm" onclick="viewNotice('${d.id}')">通报</button> <button class="btn btn-sm" onclick="editDraw('${d.id}')">编辑</button> <button class="btn btn-sm" onclick="delDraw('${d.id}')">删除</button></td></tr>`).join('');
+    document.getElementById('drawCount').textContent='共 '+DB.draws.length+' 期';
+    document.getElementById('drawPageSize').value=String(drawPageSize);
+    document.getElementById('drawPageInfo').textContent=drawPage+' / '+pages+' 页';
+    document.getElementById('drawPagePrev').disabled=drawPage<=1;
+    document.getElementById('drawPageNext').disabled=drawPage>=pages;
     document.getElementById('drawTable').innerHTML=`<thead><tr><th>彩种</th><th>期号</th><th>开奖号码</th><th>录入时间</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="meta">暂无数据</td></tr>'}</tbody>`;
     renderNotice();
   }
+
+  function onDrawPageSize(){
+    drawPageSize=Number(document.getElementById('drawPageSize').value)||10;
+    localStorage.setItem(DRAW_PAGE_KEY,String(drawPageSize));
+    drawPage=1;renderDraws();
+  }
+  function drawPageTo(delta){
+    const pages=drawPageSize?Math.max(1,Math.ceil(DB.draws.length/drawPageSize)):1;
+    drawPage=Math.max(1,Math.min(pages,drawPage+delta));renderDraws();
+  }
+  window.onDrawPageSize=onDrawPageSize;window.drawPageTo=drawPageTo;
 
   /* ---------- V0.8 开奖日期与中奖结果通报（原型为示例版式，正式版由官网抓取） ---------- */
   function numOf(s){return Number(String(s==null?'':s).replace(/[^\d.-]/g,''))}
@@ -582,10 +605,21 @@
     renderLuckyRules();
     const f=autoFactors();
     document.getElementById('luckyFactorBox').innerHTML=`<b>今日自动因子</b>　${f.dateLabel}（日 ${f.date}） · ${f.lunarLabel}（${f.lunar}） · ${f.weekdayLabel}（${f.weekday}）<div class="meta">自动因子与手动规则值共同决定本次随机种子；点「保存规则」后生效。</div>`;
-    const rows=DB.luckyGens.slice(0,8).map(x=>`<tr><td>${gameName(x.gameCode)}</td><td>${esc(x.period||'—')}</td><td>${x.count} 组</td><td class="meta">${esc(x.factors)}</td><td class="meta">${esc(x.createdAt)}</td></tr>`).join('');
-    document.getElementById('luckyGenCount').textContent=DB.luckyGens.length+' 次';
+    const rows=DB.luckyGens.slice(0,8).map(x=>`<tr class="gen-row" title="双击查看该次生成的详细保存号码" ondblclick="viewLuckyGen('${x.id}')"><td>${gameName(x.gameCode)}</td><td>${esc(x.period||'—')}</td><td>${x.count} 组</td><td class="meta">${esc(x.factors)}</td><td class="meta">${esc(x.createdAt)}</td></tr>`).join('');
+    document.getElementById('luckyGenCount').textContent=DB.luckyGens.length+' 次 · 双击行查看详细保存号码';
     document.getElementById('luckyGenTable').innerHTML='<thead><tr><th>彩种</th><th>期号</th><th>组数</th><th>规则因子</th><th>生成时间</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="meta">暂无生成记录</td></tr>')+'</tbody>';
   }
+  function viewLuckyGen(id){
+    const x=DB.luckyGens.find(g=>g.id===id);if(!x)return;
+    const g=GAMES[x.gameCode]||{front:{cls:'digit',label:'前区'},back:null};
+    const groups=Array.isArray(x.groups)?x.groups:[];
+    const cards=groups.map((gr,i)=>`<div class="gen-card"><div class="gh"><span>第 ${i+1} 组</span><span class="meta">${esc(g.front.label)}${g.back?' + '+esc(g.back.label):''}</span></div><div class="balls">${showBalls(g.front,gr.front)}${g.back?showBalls(g.back,gr.back):''}</div></div>`).join('');
+    const body=`<p>彩种：<b>${esc(gameName(x.gameCode))}</b>　期号：<b>${esc(x.period||'—')}</b>　共 <b>${x.count}</b> 组</p>`+
+      `<p class="meta" style="line-height:1.7">规则因子：${esc(x.factors||'—')}<br>随机种子 ${esc(x.seed)}　生成时间 ${esc(x.createdAt)}</p>`+
+      (groups.length?`<div class="gen-detail">${cards}</div>`:'<p class="meta">该次生成未保存号码明细（旧记录）。</p>');
+    openModal('生成留痕 · 详细保存号码',body);
+  }
+  window.viewLuckyGen=viewLuckyGen;
   window.onLuckyRuleChange=onLuckyRuleChange;window.addLuckyRule=addLuckyRule;window.delLuckyRule=delLuckyRule;window.saveLuckyRules=saveLuckyRules;window.resetLuckyRules=resetLuckyRules;
   window.addLucky=addLucky;window.delLucky=delLucky;window.doLuckyGenerate=doLuckyGenerate;window.saveLuckyAsTicket=saveLuckyAsTicket;window.onLuckyGameChange=onLuckyGameChange;
   window.toggleLuckyPick=toggleLuckyPick;window.clearLuckyPick=clearLuckyPick;window.saveLuckyPick=saveLuckyPick;

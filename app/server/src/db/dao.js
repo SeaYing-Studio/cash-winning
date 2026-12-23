@@ -307,7 +307,7 @@ export async function insertFetchLog(l) {
      VALUES (:id,:gameCode,:period,:source,:action,:status,:message,:countNo,:elapsedMs,SYSDATE)`,
     {
       id: l.id || randomUUID().replace(/-/g, ''),
-      gameCode: l.gameCode || '', period: l.period || null, source: l.source || null,
+      gameCode: l.gameCode || 'ALL', period: l.period || null, source: l.source || null,
       action: l.action || 'period', status: l.status || 'success',
       message: String(l.message || '').slice(0, 480) || null,
       countNo: l.countNo || 0, elapsedMs: l.elapsedMs || 0

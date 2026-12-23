@@ -191,10 +191,10 @@
         <div class="form-row">
           <span class="meta">彩种</span><select class="inp" id="luckyGame" onchange="onLuckyGameChange()"></select>
           <span class="meta">期号</span><input class="inp" id="luckyPeriod" placeholder="如 2026148" style="width:130px">
-          <span class="meta">生成组数</span><select class="inp" id="luckyCountSel"><option>3</option><option selected>5</option><option>8</option><option>10</option></select>
+          <span class="meta">生成组数</span><select class="inp" id="luckyCountSel"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
           <button class="btn btn-p" onclick="doLuckyGenerate()">随机生成</button>
         </div>
-        <div class="hint">选好彩种 → 点「随机生成」：先用幸运数字筛出本彩种范围内的候选池，再叠加本次规则因子与系统随机算法，一次生成多组号码。每组可直接「存为一张票」。</div>
+        <div class="hint">选好彩种 → 点「随机生成」：先用幸运数字筛出本彩种范围内的候选池，再叠加本次规则因子与系统随机算法，一次生成 1–10 组号码。每组可直接「存为一张票」。</div>
         <div id="luckyResult"></div>
       </div>
       <div class="card">
@@ -226,6 +226,7 @@
         <div class="row">
           <div class="col"><label class="fl">彩种</label><select class="inp" id="drawGame" onchange="drawGameChange()"></select></div>
           <div class="col"><label class="fl">期号来源</label><div class="seg" id="periodMode"><span class="on" data-mode="auto" onclick="setPeriodMode('auto')">系统选择</span><span data-mode="manual" onclick="setPeriodMode('manual')">手工输入</span></div></div>
+          <div class="col" id="periodManual" style="display:none"><label class="fl">期号（自定义输入）</label><input class="inp" id="drawPeriodManual" placeholder="如 2024150" oninput="onDrawPeriodInput()"></div>
         </div>
         <div id="periodAuto">
           <div class="row" style="margin-top:10px">
@@ -233,9 +234,6 @@
             <div class="col"><label class="fl">期号</label><select class="inp" id="drawPeriodSel" onchange="onDrawPeriodInput()"></select></div>
           </div>
           <div class="period-chips" id="drawPeriodChips"></div>
-        </div>
-        <div id="periodManual" style="display:none;margin-top:10px">
-          <label class="fl">期号（自定义输入）</label><input class="inp" id="drawPeriodManual" placeholder="如 2024150" oninput="onDrawPeriodInput()">
         </div>
         <input type="hidden" id="drawPeriod">
         <div class="draw-hint" id="drawHint" style="display:none"></div>
@@ -248,7 +246,17 @@
       </div>
       <div class="card" id="noticeCard"></div>
       <div class="card">
-        <div class="card-h"><div class="card-t">已存开奖数据</div><div class="card-sub" id="drawCount"></div></div>
+        <div class="card-h">
+          <div class="card-t">已存开奖数据</div>
+          <div class="form-row">
+            <span class="meta" id="drawCount"></span>
+            <label class="meta" for="drawPageSize">每页显示</label>
+            <select class="inp" id="drawPageSize" onchange="onDrawPageSize()"><option value="5">5 条</option><option value="10" selected>10 条</option><option value="20">20 条</option><option value="50">50 条</option><option value="0">全部</option></select>
+            <button class="btn btn-sm" id="drawPagePrev" onclick="drawPageTo(-1)">上一页</button>
+            <span class="meta" id="drawPageInfo">1 / 1 页</span>
+            <button class="btn btn-sm" id="drawPageNext" onclick="drawPageTo(1)">下一页</button>
+          </div>
+        </div>
         <div class="tbl-wrap"><table id="drawTable"></table></div>
       </div>
     </section>

@@ -206,6 +206,23 @@ const weekPeriods = computed(() => {
 });
 const drawFormTitle = computed(() => drawForm.editId ? '编辑开奖数据' : '添加开奖数据');
 
+/* 已存开奖数据：显示行数可设置，默认 10 条；偏好存浏览器本地，不写入 Oracle */
+const DRAW_PAGE_KEY = 'lotto_draw_pagesize_v1';
+const DRAW_PAGE_OPTIONS = [5, 10, 20, 50, 0];
+const drawPageSize = ref(Number(localStorage.getItem(DRAW_PAGE_KEY)) || 10);
+const drawPage = ref(1);
+const drawPageCount = computed(() => drawPageSize.value === 0 ? 1 : Math.max(1, Math.ceil(DB.draws.length / drawPageSize.value)));
+const drawVisible = computed(() => {
+  if (drawPageSize.value === 0) return DB.draws;
+  const p = Math.min(drawPage.value, drawPageCount.value);
+  return DB.draws.slice((p - 1) * drawPageSize.value, p * drawPageSize.value);
+});
+function onDrawPageSize() {
+  localStorage.setItem(DRAW_PAGE_KEY, String(drawPageSize.value));
+  drawPage.value = 1;
+}
+function drawPageTo(p) { drawPage.value = Math.max(1, Math.min(drawPageCount.value, p)); }
+
 /* ---------- 开奖日期与中奖结果通报（官网接口结构化数据，存 T_DRAW.NOTICE_JSON） ---------- */
 const currentDraw = computed(() => {
   const p = String(drawForm.period).trim();
@@ -494,6 +511,19 @@ async function saveLuckyAsTicket(g) {
   } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 
+/** 双击「生成留痕」行：展示该次生成保存的全部组号码（T_LUCKY_GEN.GROUPS_JSON） */
+function showGenDetail(x) {
+  let groups = [];
+  try { groups = JSON.parse(x.groupsJson || '[]'); } catch (e) { groups = []; }
+  const g = GAMES[x.gameCode] || { front: { cls: 'digit', label: '前区' }, back: null };
+  const one = (cfg, nums) => (nums || []).map(n => `<div class="ball show ${cfg.cls || 'digit'} plain">${esc(n)}</div>`).join('');
+  const cards = groups.map((gr, i) => `<div class="gen-card"><div class="gh"><span>第 ${i + 1} 组</span><span class="meta">${esc(g.front.label)}${g.back ? ' + ' + esc(g.back.label) : ''}</span></div><div class="balls">${one(g.front, gr.front)}${g.back ? one(g.back, gr.back) : ''}</div></div>`).join('');
+  const body = `<p>彩种：<b>${esc(gameName(x.gameCode))}</b>　期号：<b>${esc(x.period || '—')}</b>　共 <b>${esc(x.countNo)}</b> 组</p>`
+    + `<p class="meta" style="line-height:1.7">规则因子：${esc(x.factors || '—')}<br>随机种子 ${esc(x.seed)}　生成时间 ${esc(x.createdAt)}</p>`
+    + (groups.length ? `<div class="gen-detail">${cards}</div>` : '<p class="meta">该次生成未保存号码明细（旧记录）。</p>');
+  openModal('生成留痕 · 详细保存号码', body);
+}
+
 /* ---------- 界面风格切换（与原型同源：cssVars 派生 + localStorage 持久化） ---------- */
 const THEME_KEY = 'lotto_theme_v1';
 const theme = reactive({ current: 'festive', custom: { primary: '#D83B5B', bg: '#FFF6F8', card: '#FFFFFF' } });
@@ -769,10 +799,10 @@ onMounted(async () => {
         <div class="form-row">
           <span class="meta">彩种</span><select class="inp" v-model="lucky.game" @change="onLuckyGameChange"><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select>
           <span class="meta">期号</span><input class="inp" v-model="lucky.period" placeholder="如 2026148" style="width:130px">
-          <span class="meta">生成组数</span><select class="inp" v-model="lucky.count"><option value="3">3</option><option value="5">5</option><option value="8">8</option><option value="10">10</option></select>
+          <span class="meta">生成组数</span><select class="inp" v-model="lucky.count"><option v-for="n in 10" :key="n" :value="String(n)">{{ n }}</option></select>
           <button class="btn btn-p" :disabled="lucky.busy" @click="doLuckyGenerate">随机生成</button>
         </div>
-        <div class="hint">选好彩种 → 点「随机生成」：先用幸运数字筛出本彩种范围内的候选池，再叠加本次规则因子与系统随机算法，一次生成多组号码。每组可直接「存为一张票」。</div>
+        <div class="hint">选好彩种 → 点「随机生成」：先用幸运数字筛出本彩种范围内的候选池，再叠加本次规则因子与系统随机算法，一次生成 1–10 组号码。每组可直接「存为一张票」。</div>
         <div v-if="lucky.result">
           <div class="gen-factors"><b>本次随机因子</b>　{{ lucky.result.factors.text }}
             <div class="meta">候选池（幸运数字 ∩ {{ games[lucky.result.gameCode].front.label }}范围）：{{ lucky.result.pool.front.length ? lucky.result.pool.front.join(', ') : '无' }}<span v-if="games[lucky.result.gameCode].back"> ｜ {{ games[lucky.result.gameCode].back.label }}：{{ lucky.result.pool.back.length ? lucky.result.pool.back.join(', ') : '无' }}</span> · 随机种子 {{ lucky.result.seed }} · {{ lucky.result.note }}</div>
@@ -786,11 +816,11 @@ onMounted(async () => {
         </div>
       </div>
       <div class="card">
-        <div class="card-h"><div class="card-t">生成留痕</div><div class="card-sub">{{ lucky.gens.length }} 次</div></div>
+        <div class="card-h"><div class="card-t">生成留痕</div><div class="card-sub">{{ lucky.gens.length }} 次 · 双击任意一行查看该次生成的详细保存号码</div></div>
         <div class="tbl-wrap"><table>
           <thead><tr><th>彩种</th><th>期号</th><th>组数</th><th>规则因子</th><th>生成时间</th></tr></thead>
           <tbody>
-            <tr v-for="x in lucky.gens" :key="x.id"><td>{{ gameName(x.gameCode) }}</td><td>{{ x.period || '—' }}</td><td>{{ x.countNo }} 组</td><td class="meta">{{ x.factors }}</td><td class="meta">{{ x.createdAt }}</td></tr>
+            <tr v-for="x in lucky.gens" :key="x.id" class="gen-row" title="双击查看该次生成的详细保存号码" @dblclick="showGenDetail(x)"><td>{{ gameName(x.gameCode) }}</td><td>{{ x.period || '—' }}</td><td>{{ x.countNo }} 组</td><td class="meta">{{ x.factors }}</td><td class="meta">{{ x.createdAt }}</td></tr>
             <tr v-if="!lucky.gens.length"><td colspan="5" class="meta">暂无生成记录</td></tr>
           </tbody>
         </table></div>
@@ -821,6 +851,7 @@ onMounted(async () => {
         <div class="row">
           <div class="col"><label class="fl">彩种</label><select class="inp" v-model="drawForm.game" @change="drawGameChange"><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select></div>
           <div class="col"><label class="fl">期号来源</label><div class="seg"><span :class="{on:drawForm.periodMode==='auto'}" @click="setPeriodMode('auto')">系统选择</span><span :class="{on:drawForm.periodMode==='manual'}" @click="setPeriodMode('manual')">手工输入</span></div></div>
+          <div class="col" v-if="drawForm.periodMode==='manual'"><label class="fl">期号（自定义输入）</label><input class="inp" v-model="drawForm.period" placeholder="如 2024150" @input="onDrawPeriodInput"></div>
         </div>
         <div v-if="drawForm.periodMode==='auto'">
           <div class="row" style="margin-top:10px">
@@ -832,7 +863,6 @@ onMounted(async () => {
             <span v-if="!weekPeriods.length" class="meta">本周该彩种无开奖期号</span>
           </div>
         </div>
-        <div v-else style="margin-top:10px"><label class="fl">期号（自定义输入）</label><input class="inp" v-model="drawForm.period" placeholder="如 2024150" @input="onDrawPeriodInput"></div>
         <div class="draw-hint" :class="drawHint.cls">{{ drawHint.text }}</div>
         <div style="margin-top:12px"><label class="fl">{{ drawCfgFront.label }}</label>
           <div class="balls wide" :style="ballGridStyle(drawCfgFront)"><div v-for="n in ballRange(drawCfgFront)" :key="n" class="ball" :class="[drawCfgFront.cls, drawForm.front.includes(n)?'sel':'']" @click="selDrawFront(n)">{{ n }}</div></div>
@@ -865,11 +895,23 @@ onMounted(async () => {
       </div>
 
       <div class="card">
-        <div class="card-h"><div class="card-t">已存开奖数据</div><div class="card-sub">{{ DB.draws.length }} 期</div></div>
+        <div class="card-h">
+          <div class="card-t">已存开奖数据</div>
+          <div class="form-row">
+            <span class="meta">共 {{ DB.draws.length }} 期</span>
+            <label class="meta" for="drawPageSize">每页显示</label>
+            <select class="inp" id="drawPageSize" v-model.number="drawPageSize" @change="onDrawPageSize">
+              <option v-for="n in DRAW_PAGE_OPTIONS" :key="n" :value="n">{{ n === 0 ? '全部' : n + ' 条' }}</option>
+            </select>
+            <button class="btn btn-sm" :disabled="drawPage <= 1" @click="drawPageTo(drawPage - 1)">上一页</button>
+            <span class="meta">{{ Math.min(drawPage, drawPageCount) }} / {{ drawPageCount }} 页</span>
+            <button class="btn btn-sm" :disabled="drawPage >= drawPageCount" @click="drawPageTo(drawPage + 1)">下一页</button>
+          </div>
+        </div>
         <div class="tbl-wrap"><table>
           <thead><tr><th>彩种</th><th>期号</th><th>开奖号码</th><th>录入时间</th><th>操作</th></tr></thead>
           <tbody>
-            <tr v-for="d in DB.draws" :key="d.id"><td>{{ gameName(d.gameCode) }}</td><td>{{ d.period }}</td><td class="mono">{{ fmtNums(d.numbers.front) }}{{ d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):'' }}</td>
+            <tr v-for="d in drawVisible" :key="d.id"><td>{{ gameName(d.gameCode) }}</td><td>{{ d.period }}</td><td class="mono">{{ fmtNums(d.numbers.front) }}{{ d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):'' }}</td>
               <td class="meta">{{ d.createdAt }}<div class="src-line"><span class="badge" :class="d.source&&d.source!=='手工录入'?'b-src':'b-manual'">{{ d.source||'手工录入' }}</span><span v-if="d.notice" class="badge b-info">含通报</span><span v-if="d.drawDate">{{ d.drawDate }} 开奖</span><span v-if="d.fetchedAt">· 抓取 {{ d.fetchedAt }}</span></div></td>
               <td><button class="btn btn-sm" @click="viewNotice(d)">通报</button> <button class="btn btn-sm" @click="editDraw(d)">编辑</button> <button class="btn btn-sm" @click="delDraw(d)">删除</button></td></tr>
             <tr v-if="!DB.draws.length"><td colspan="5" class="meta">暂无数据</td></tr>
