@@ -7,7 +7,8 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { api } from './api/index.js';
 import { GAMES, match, fmtNums, decodeCode, periodsInRange } from '../../shared/engine.js';
-import { WEATHER_OPTIONS, MOOD_OPTIONS, DEFAULT_RULES, autoFactors } from '../../shared/lucky.js';
+import { WEATHER_OPTIONS, MOOD_OPTIONS, DEFAULT_RULES, LUCKY_MIN, LUCKY_MAX, LUCKY_SEPARATOR, autoFactors } from '../../shared/lucky.js';
+import { THEME_PRESETS, findPreset, customTheme, cssVars } from '../../shared/themes.js';
 import Balls from './components/Balls.vue';
 
 const games = GAMES;
@@ -35,7 +36,7 @@ const PAGE_DESC = {
   tickets: '历次输入的号码记录，点「查询」就地展开这张票的号码与开奖号对照；中选球实心显示、未中球半透明',
   queries: '每次匹配的结果留痕，我的号码与开奖号并列展示；中选球实心、未中球半透明。同一张票多次查询保留多条',
   stats: '累计录入、中奖次数、固定奖金与彩种分布',
-  system: '数据备份、开奖数据源与正式版 Oracle 说明'
+  system: '界面风格切换、数据备份、开奖数据源与正式版 Oracle 说明'
 };
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -393,7 +394,9 @@ function trendOpen() {
 
 /* ---------- 我的幸运号码 ---------- */
 const factorsToday = autoFactors();
-const lucky = reactive({ numbers: [], rules: [], gens: [], draft: [], result: null, game: 'ssq', period: '', count: '5', input: '', note: '', busy: false });
+const lucky = reactive({ numbers: [], rules: [], gens: [], draft: [], result: null, game: 'ssq', period: '', count: '5', input: '', note: '', picked: [], busy: false });
+const luckyRange = Array.from({ length: LUCKY_MAX - LUCKY_MIN + 1 }, (_, i) => LUCKY_MIN + i);
+const isLuckySaved = n => lucky.numbers.some(x => x.val === n);
 const cloneRules = r => JSON.parse(JSON.stringify(r));
 async function loadLucky() {
   try {
@@ -404,11 +407,22 @@ async function loadLucky() {
 async function refreshLuckyNumbers() {
   const d = await api.lucky(); lucky.numbers = d.numbers; lucky.gens = d.gens;
 }
-function pickLuckyDigit(n) { lucky.input = String(n); }
+function toggleLuckyPick(n) { const i = lucky.picked.indexOf(n); if (i >= 0) lucky.picked.splice(i, 1); else lucky.picked.push(n); }
+function clearLuckyPick() { lucky.picked = []; }
+async function saveLuckyPick() {
+  if (!lucky.picked.length) { openModal('提示', '<p>请先在 1–40 中点选数字，再点「保存所选」。</p>'); return; }
+  try {
+    const pickedCount = lucky.picked.length;
+    const exists = new Set(lucky.numbers.map(x => x.val)); let added = 0;
+    for (const v of [...lucky.picked].sort((a, b) => a - b)) { if (exists.has(v)) continue; await api.addLuckyNumber(v, lucky.note || null); exists.add(v); added++; }
+    lucky.picked = []; await refreshLuckyNumbers();
+    openModal('已保存', `<p>所选 ${pickedCount} 个，新增 ${added} 个幸运数字${added < pickedCount ? `（${pickedCount - added} 个已存在，跳过）` : ''}。</p>`);
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
 async function addLucky() {
-  const vals = String(lucky.input).trim().split(/[\s,，、]+/).filter(Boolean).map(Number);
-  if (!vals.length || vals.some(v => !Number.isInteger(v) || v < 0 || v > 99)) {
-    openModal('提示', '<p>请输入 0–99 的整数，多个数字可用逗号或空格分隔。</p>'); return;
+  const vals = String(lucky.input).trim().split(LUCKY_SEPARATOR).filter(Boolean).map(Number);
+  if (!vals.length || vals.some(v => !Number.isInteger(v) || v < LUCKY_MIN || v > LUCKY_MAX)) {
+    openModal('提示', `<p>请输入 ${LUCKY_MIN}–${LUCKY_MAX} 的整数，多个数字可用逗号、分号、顿号或空格分隔。</p>`); return;
   }
   try {
     const exists = new Set(lucky.numbers.map(x => x.val)); let added = 0;
@@ -422,11 +436,15 @@ async function delLucky(id) {
 }
 function addLuckyRule() { lucky.draft.push({ key: 'custom' + Date.now().toString(36), name: '自定义规则', type: 'manual', value: '1', weight: 1, enabled: true }); }
 async function saveLuckyRules() {
-  try { const r = await api.saveLuckyRules(lucky.draft); lucky.rules = r.rules; lucky.draft = cloneRules(r.rules); openModal('已保存', '<p>随机规则已保存，下次生成即按新规则参与。</p>'); }
+  try {
+    const rules = lucky.draft.map(r => ({ ...r, weight: Math.max(0, Math.min(10, Math.round(Number(r.weight) || 0))) }));
+    const r = await api.saveLuckyRules(rules); lucky.rules = r.rules; lucky.draft = cloneRules(r.rules);
+    openModal('已保存', '<p>随机规则已保存，下次生成即按新规则参与。</p>');
+  }
   catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 async function resetLuckyRules() {
-  try { const r = await api.saveLuckyRules(DEFAULT_RULES); lucky.rules = r.rules; lucky.draft = cloneRules(r.rules); openModal('已恢复', '<p>已恢复默认规则（今天的日期 / 农历 / 星期 / 天气 / 心情）。</p>'); }
+  try { const r = await api.saveLuckyRules(DEFAULT_RULES); lucky.rules = r.rules; lucky.draft = cloneRules(r.rules); openModal('已恢复', '<p>已恢复默认规则（今天的日期 / 农历 / 星期 / 天气 / 心情 / 本次种子数）。</p>'); }
   catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 function autoVal(key) { return { date: factorsToday.date, lunar: factorsToday.lunar, weekday: factorsToday.weekday }[key] ?? '—'; }
@@ -446,6 +464,35 @@ async function saveLuckyAsTicket(g) {
     await api.addTicket({ gameCode: lucky.result.gameCode, period: p, numbers: { front: [...g.front], back: [...g.back] }, amount: '2', inputType: '幸运生成' });
     await loadAll(); openModal('已保存', `<p>第 ${g.no} 组号码已保存到「历次录入」。</p>`);
   } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+
+/* ---------- 界面风格切换（与原型同源：cssVars 派生 + localStorage 持久化） ---------- */
+const THEME_KEY = 'lotto_theme_v1';
+const theme = reactive({ current: 'festive', custom: { primary: '#D83B5B', bg: '#FFF6F8', card: '#FFFFFF' } });
+function readTheme() { try { return JSON.parse(localStorage.getItem(THEME_KEY) || 'null'); } catch { return null; } }
+function writeTheme(v) { try { localStorage.setItem(THEME_KEY, JSON.stringify(v)); } catch { /* 无痕模式忽略 */ } }
+function themeIdFromUrl() { const u = new URLSearchParams(location.search).get('theme'); return u && THEME_PRESETS.some(t => t.id === u) ? u : null; }
+function setThemeVars(t) { const v = cssVars(t); for (const k in v) document.documentElement.style.setProperty(k, v[k]); document.documentElement.setAttribute('data-theme', t.id); }
+function clearThemeVars() { const v = cssVars(findPreset('festive')); for (const k in v) document.documentElement.style.removeProperty(k); document.documentElement.removeAttribute('data-theme'); }
+function syncThemeState() { const s = readTheme(); theme.current = themeIdFromUrl() || (s && s.custom ? 'custom' : (s && s.preset || 'festive')); if (s && s.custom) theme.custom = s.custom; }
+function pickTheme(id) { setThemeVars(findPreset(id)); writeTheme({ preset: id }); syncThemeState(); }
+function previewCustomTheme() { setThemeVars(customTheme(theme.custom)); }
+function applyCustomTheme() {
+  const c = { primary: theme.custom.primary, bg: theme.custom.bg, card: theme.custom.card };
+  setThemeVars(customTheme(c)); writeTheme({ custom: c }); syncThemeState();
+  openModal('已应用', '<p>自定义配色已应用并保存在浏览器本地。</p>');
+}
+function resetTheme() {
+  clearThemeVars(); try { localStorage.removeItem(THEME_KEY); } catch { /* ignore */ }
+  syncThemeState(); openModal('已恢复', '<p>界面风格已恢复默认（喜庆浅粉）。</p>');
+}
+function initTheme() {
+  const u = themeIdFromUrl();
+  if (u) { setThemeVars(findPreset(u)); writeTheme({ preset: u }); syncThemeState(); return; }
+  const s = readTheme();
+  if (s && s.custom) setThemeVars(customTheme(s.custom));
+  else if (s && s.preset && s.preset !== 'festive') setThemeVars(findPreset(s.preset));
+  syncThemeState();
 }
 
 /* ---------- 设置与备份 ---------- */
@@ -474,6 +521,7 @@ async function clearAll() {
 }
 
 onMounted(async () => {
+  initTheme();
   await loadAll(); await loadFetchMeta(); await loadTrend(); await loadLucky();
   const h = (location.hash || '').replace(/^#/, '');
   if (TITLES[h]) page.value = h;   // 支持 #trend / #lucky 直达页，便于核对设计稿
@@ -646,14 +694,21 @@ onMounted(async () => {
       <div class="grid g21">
         <div class="card">
           <div class="card-h"><div class="card-t">我的幸运数字</div><div class="card-sub">{{ lucky.numbers.length }} 个数字</div></div>
-          <label class="fl">点选数字（0–9，点击填入输入框）</label>
-          <div class="balls"><div v-for="i in 10" :key="i" class="ball digit" @click="pickLuckyDigit(i-1)">{{ i-1 }}</div></div>
-          <div class="form-row" style="margin-top:10px">
-            <input class="inp" v-model="lucky.input" placeholder="自定义输入数字，如 12 或 3,8,23" style="flex:1;min-width:170px" @keydown.enter="addLucky">
-            <input class="inp" v-model="lucky.note" placeholder="备注（可选）" style="width:130px">
-            <button class="btn btn-p" @click="addLucky">保存数字</button>
+          <label class="fl">点选数字（1–40，覆盖各彩种号码范围；可多选后批量保存）</label>
+          <div class="balls lucky-pick">
+            <div v-for="n in luckyRange" :key="n" class="ball" :class="{on: lucky.picked.includes(n), saved: isLuckySaved(n)}" :title="isLuckySaved(n)?'已入库':'点击选择'" @click="toggleLuckyPick(n)">{{ n }}</div>
           </div>
-          <div class="hint">已保存的数字即为「候选池」：生成时先按彩种号码范围筛出符合条件的数字，加权优先抽出，不足部分从全范围补齐。</div>
+          <div class="lucky-pick-tools">
+            <span class="meta">已选 {{ lucky.picked.length }} 个</span>
+            <button class="btn btn-p" @click="saveLuckyPick">保存所选</button>
+            <button class="btn" @click="clearLuckyPick">清空选择</button>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <input class="inp" v-model="lucky.input" placeholder="辅助输入：3,12（逗号/空格/分号分隔）" style="flex:1;min-width:170px" @keydown.enter="addLucky">
+            <input class="inp" v-model="lucky.note" placeholder="备注（可选）" style="width:130px">
+            <button class="btn" @click="addLucky">添加数字</button>
+          </div>
+          <div class="hint">以点选为主、输入为辅。支持 1–40 的两位数；批量输入分隔符为英文/中文逗号、分号、顿号或空格（如 <span class="mono">3,12 8；25</span>）。已保存的数字即为「候选池」：生成时先按彩种号码范围筛出符合条件的数字，加权优先抽出，不足部分从全范围补齐；3D/排列三按位 0–9，幸运数字 1–9 参与加权，0 由全范围补齐。</div>
           <div class="lucky-list">
             <span v-for="x in lucky.numbers" :key="x.id" class="lucky-chip"><b>{{ x.val }}</b><small v-if="x.note">{{ x.note }}</small><span class="lk-x" @click="delLucky(x.id)">×</span></span>
             <span v-if="!lucky.numbers.length" class="meta">暂无幸运数字，点选或输入后保存。</span>
@@ -668,7 +723,7 @@ onMounted(async () => {
             <select v-else-if="r.key==='weather'" class="inp rv" v-model="r.value"><option v-for="o in WEATHER_OPTIONS" :key="o.v" :value="String(o.v)">{{ o.label }}</option></select>
             <select v-else-if="r.key==='mood'" class="inp rv" v-model="r.value"><option v-for="o in MOOD_OPTIONS" :key="o.v" :value="String(o.v)">{{ o.label }}</option></select>
             <input v-else class="inp rv" v-model="r.value" placeholder="数值">
-            <input class="inp rw" type="number" min="0" max="5" step="0.5" title="权重 0–5" v-model.number="r.weight">
+            <input class="inp rw" type="number" min="0" max="10" step="1" title="整数倍 0–10" v-model.number="r.weight"><span class="rm">倍</span>
             <span class="rk" title="删除" @click="lucky.draft.splice(i,1)">×</span>
           </div>
           <div v-if="!lucky.draft.length" class="meta">暂无规则，点「+ 自定义规则」添加。</div>
@@ -676,7 +731,7 @@ onMounted(async () => {
             <button class="btn" @click="saveLuckyRules">保存规则</button>
             <button class="btn" @click="resetLuckyRules">恢复默认</button>
           </div>
-          <div class="hint">auto = 系统自动取值（今天的日期、农历、星期）；manual = 操作者选择/填写（天气、心情或自定义项）。权重 0–5，停用则不参与。规则数值与幸运数字共同决定种子化随机序列，再叠加系统随机算法。</div>
+          <div class="hint">auto = 系统自动取值（今天的日期、农历、星期）；manual = 操作者选择/填写（天气、心情、本次种子数或自定义项）。末列输入框为<b>整数倍</b>（0–10 的整数，不是小数权重），停用则不参与；「本次种子数」为手填整数，改动它即改变本次随机种子。规则数值与幸运数字共同决定种子化随机序列，再叠加系统随机算法。</div>
           <div class="alert a-info" style="margin-top:10px"><b>今日自动因子</b>　{{ factorsToday.dateLabel }}（日 {{ factorsToday.date }}） · {{ factorsToday.lunarLabel }}（{{ factorsToday.lunar }}） · {{ factorsToday.weekdayLabel }}（{{ factorsToday.weekday }}）
             <div class="meta">自动因子与手动规则值共同决定本次随机种子；点「保存规则」后生效。</div></div>
         </div>
@@ -885,6 +940,28 @@ onMounted(async () => {
     <!-- 设置 -->
     <section class="page" :class="{active: page==='system'}">
       <div class="page-head"><div><div class="crumb">分析与设置 / <b>设置与备份</b></div><div class="page-title">设置与备份</div><div class="page-desc">{{ PAGE_DESC.system }}</div></div></div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">界面风格</div><div class="card-sub">当前：{{ theme.current==='custom' ? '自定义配色' : findPreset(theme.current).name }}</div></div>
+        <label class="fl">主流设计风格备选（点击色卡即切换整套配色）</label>
+        <div class="theme-grid">
+          <div v-for="t in THEME_PRESETS" :key="t.id" class="theme-card" :class="{on: theme.current===t.id}" @click="pickTheme(t.id)">
+            <div class="theme-sw"><i :style="{background:t.bg}"></i><i :style="{background:t.card}"></i><i class="p" :style="{background:t.primary}"></i></div>
+            <div class="theme-name">{{ t.name }}<em v-if="theme.current===t.id">使用中</em></div>
+            <div class="theme-desc">{{ t.desc }}</div>
+          </div>
+        </div>
+        <div class="hint">切换后主色、背景、卡片、边框、按钮、表格、提示条会同步变化；号码球颜色属业务语义，任何风格下都保持不变。风格偏好保存在浏览器本地，不随数据备份导出。</div>
+        <label class="fl" style="margin-top:12px">自定义色盘</label>
+        <div class="palette">
+          <label>主色 <input type="color" v-model="theme.custom.primary" @input="previewCustomTheme"></label>
+          <label>页面底色 <input type="color" v-model="theme.custom.bg" @input="previewCustomTheme"></label>
+          <label>卡片 / 表面 <input type="color" v-model="theme.custom.card" @input="previewCustomTheme"></label>
+          <div class="palette-view"><span :style="{display:'inline-block',width:'12px',height:'12px',borderRadius:'2px',background:theme.custom.primary}"></span><span :style="{display:'inline-block',width:'12px',height:'12px',borderRadius:'2px',background:theme.custom.bg,border:'1px solid var(--border)'}"></span>主色 · 背景 · 卡片</div>
+          <button class="btn btn-p" @click="applyCustomTheme">应用自定义</button>
+          <button class="btn" @click="resetTheme">恢复默认</button>
+        </div>
+        <div class="hint">拖动色盘即时预览整站效果；点「应用自定义」保存为当前风格。卡片底色偏暗时自动按深色风格派生文字与边框。</div>
+      </div>
       <div class="grid g2">
         <div class="card">
           <div class="card-h"><div class="card-t">数据管理</div></div>

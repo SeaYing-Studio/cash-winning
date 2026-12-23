@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { query, execute } from './oracle.js';
-import { DEFAULT_RULES } from '../../../shared/lucky.js';
+import { DEFAULT_RULES, LUCKY_MIN, LUCKY_MAX } from '../../../shared/lucky.js';
 
 const lower = row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]));
 const rows = rs => rs.map(lower);
@@ -201,7 +201,11 @@ export async function importData(data) {
   for (const d of data.draws || []) await upsertDraw({ ...d, id: d.id || uid() });
   for (const q of data.queries || []) await insertQuery({ ...q, id: q.id || uid() });
   for (const s of data.scans || []) await insertScan({ ...s, id: s.id || uid() });
-  for (const l of data.lucky || []) await insertLucky(l.val, l.note, l.id);
+  // 旧备份可能含 0 或 >40 的数字，超出新范围则跳过而非让整份备份导入失败
+  for (const l of data.lucky || []) {
+    const n = Number(l.val);
+    if (Number.isInteger(n) && n >= LUCKY_MIN && n <= LUCKY_MAX) await insertLucky(n, l.note, l.id);
+  }
   if (Array.isArray(data.luckyRules) && data.luckyRules.length) await saveLuckyRules(data.luckyRules);
   return {
     tickets: (data.tickets || []).length, draws: (data.draws || []).length,
@@ -255,6 +259,20 @@ export async function ensureLuckySchema() {
       SEED NUMBER(12), CREATED_AT DATE DEFAULT SYSDATE NOT NULL)`);
     await execute('CREATE INDEX IDX_LUCKY_GEN_TIME ON T_LUCKY_GEN(CREATED_AT DESC)');
   }
+  await migrateLuckyRules();
+}
+
+/** V0.7 幂等迁移：倍数取整、「纪念日尾数」→「本次种子数」，并补齐 seed 项 */
+async function migrateLuckyRules() {
+  await execute('UPDATE T_LUCKY_RULE SET WEIGHT=ROUND(WEIGHT) WHERE WEIGHT <> ROUND(WEIGHT)');
+  await execute("UPDATE T_LUCKY_RULE SET RULE_KEY='seed', NAME='本次种子数' WHERE NAME='纪念日尾数'");
+  const total = rows(await query('SELECT COUNT(*) AS C FROM T_LUCKY_RULE'))[0]?.c || 0;
+  if (!Number(total)) return;   // 空表由 listLuckyRules 返回内置默认规则
+  const seed = rows(await query("SELECT COUNT(*) AS C FROM T_LUCKY_RULE WHERE RULE_KEY='seed'"))[0]?.c || 0;
+  if (!Number(seed)) {
+    await execute(`INSERT INTO T_LUCKY_RULE (ID,RULE_KEY,NAME,RULE_TYPE,RULE_VALUE,WEIGHT,ENABLED,SORT_NO,CREATED_AT)
+      VALUES (RAWTOHEX(SYS_GUID()),'seed','本次种子数','manual','1',1,1,99,SYSDATE)`);
+  }
 }
 
 export async function insertFetchLog(l) {
@@ -290,7 +308,9 @@ export async function listLucky() {
 }
 export async function insertLucky(val, note = null, id = null) {
   const num = Number(val);
-  if (!Number.isInteger(num) || num < 0 || num > 99) throw new Error('幸运数字应为 0–99 的整数');
+  if (!Number.isInteger(num) || num < LUCKY_MIN || num > LUCKY_MAX) throw new Error(`幸运数字应为 ${LUCKY_MIN}–${LUCKY_MAX} 的整数`);
+  const dup = rows(await query('SELECT ID, VAL, NOTE FROM T_LUCKY WHERE VAL=:val', { val: num }));
+  if (dup.length) return { id: dup[0].id, val: num, note: dup[0].note };  // 幂等：同一数字只入库一次
   const key = id || randomUUID().replace(/-/g, '');
   await execute('INSERT INTO T_LUCKY (ID,VAL,NOTE,CREATED_AT) VALUES (:id,:val,:note,SYSDATE)',
     { id: key, val: num, note: note || null });
@@ -308,7 +328,7 @@ export async function listLuckyRules() {
     weight: Number(r.weight), enabled: Number(r.enabled) === 1, sortNo: r.sort_no
   }));
 }
-/** 整组覆盖保存（前端可自定义增删、启停、权重） */
+/** 整组覆盖保存（前端可自定义增删、启停、整数倍数） */
 export async function saveLuckyRules(rules) {
   if (!Array.isArray(rules)) throw new Error('规则应为数组');
   const list = rules.slice(0, 30).map((r, i) => ({
@@ -317,7 +337,7 @@ export async function saveLuckyRules(rules) {
     name: String(r.name || '自定义规则').slice(0, 60),
     type: r.type === 'auto' ? 'auto' : 'manual',
     value: String(r.value == null ? '' : r.value).slice(0, 60),
-    weight: Math.max(0, Math.min(5, Number(r.weight) || 0)),
+    weight: Math.max(0, Math.min(10, Math.round(Number(r.weight) || 0))),
     enabled: r.enabled === false ? 0 : 1,
     sortNo: i
   }));

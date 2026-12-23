@@ -16,14 +16,20 @@ export const MOOD_OPTIONS = [
   { v: 4, label: '很好' }, { v: 5, label: '超棒' }
 ];
 
-/** 默认规则：可自定义增删、启停、权重。auto=系统自动取值，manual=操作者选/填 */
+/** 默认规则：可自定义增删、启停、整数倍数。auto=系统自动取值，manual=操作者选/填 */
 export const DEFAULT_RULES = [
   { key: 'date', name: '今天的日期', type: 'auto', value: '', weight: 1, enabled: true },
   { key: 'lunar', name: '农历', type: 'auto', value: '', weight: 1, enabled: true },
   { key: 'weekday', name: '星期', type: 'auto', value: '', weight: 1, enabled: true },
   { key: 'weather', name: '天气', type: 'manual', value: '1', weight: 1, enabled: true },
-  { key: 'mood', name: '心情', type: 'manual', value: '3', weight: 1, enabled: true }
+  { key: 'mood', name: '心情', type: 'manual', value: '3', weight: 1, enabled: true },
+  { key: 'seed', name: '本次种子数', type: 'manual', value: '1', weight: 1, enabled: true }
 ];
+
+/** 幸运数字池范围：覆盖双色球红球 1–33、大乐透前区 1–35 及其余彩种；支持两位数 */
+export const LUCKY_MIN = 1, LUCKY_MAX = 40;
+/** 批量输入分隔符：英文/中文逗号、分号、顿号、空格、制表换行 */
+export const LUCKY_SEPARATOR = /[\s,，、;；]+/;
 
 const pad2 = x => String(x).padStart(2, '0');
 
@@ -57,7 +63,8 @@ export function resolveFactors(rules, date = new Date()) {
       const map = { date: auto.date, lunar: auto.lunar, weekday: auto.weekday };
       value = map[r.key] ?? 0;
     } else value = Number(r.value) || 0;
-    const weight = Math.max(0, Math.min(5, Number(r.weight) || 0));
+    // 整数倍：只接受 0–10 的整数，不再使用小数权重
+    const weight = Math.max(0, Math.min(10, Math.round(Number(r.weight) || 0)));
     return { key: r.key, name: r.name, type: r.type, value, weight, contribution: value * weight };
   });
   return {
@@ -118,7 +125,9 @@ export function generateLucky(opt) {
   const factors = resolveFactors(opt.rules, opt.date || new Date());
   const count = Math.max(1, Math.min(20, Number(opt.count) || 5));
   const salt = opt.salt || String(Math.random());
-  const seed = hashString(`${factors.text}|${gameCode}|${luckies.join(',')}|${salt}`);
+  // 「本次种子数」是 manual 规则：改动它即改变规则因子文本，从而改变本次随机种子
+  const seedFactor = factors.list.find(x => x.key === 'seed');
+  const seed = hashString(`${factors.text}|${gameCode}|${luckies.join(',')}|${seedFactor ? 'seed=' + seedFactor.value : ''}|${salt}`);
   const rng = mulberry32(seed);
   const allowRepeat = (gameCode === 'fc3d' || gameCode === 'pl3');
   const poolF = [...new Set(luckies.filter(n => n >= g.front.min && n <= g.front.max))];

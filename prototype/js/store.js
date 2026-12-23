@@ -4,6 +4,20 @@
 
   function clone(o){return JSON.parse(JSON.stringify(o))}
 
+  /** V0.7 兼容旧数据：倍数取整、「纪念日尾数」→「本次种子数」、补齐 seed 规则 */
+  function migrateRules(d){
+    const def=window.Lucky?window.Lucky.DEFAULT_RULES:[];
+    if(!Array.isArray(d.luckyRules)||!d.luckyRules.length){d.luckyRules=clone(def);return d}
+    d.luckyRules=d.luckyRules.map(r=>({...r,weight:Math.max(0,Math.min(10,Math.round(Number(r.weight)||0)))}));
+    const old=d.luckyRules.find(r=>r.name==='纪念日尾数');
+    if(old){old.name='本次种子数';old.key='seed'}
+    if(!d.luckyRules.some(r=>r.key==='seed')){
+      const s=def.find(r=>r.key==='seed');
+      if(s)d.luckyRules.push(clone(s));
+    }
+    return d;
+  }
+
   function load(){
     try{
       const raw=localStorage.getItem(KEY);
@@ -14,7 +28,7 @@
           if(!d.lucky)d.lucky=[];
           if(!d.luckyRules)d.luckyRules=window.Lucky?clone(window.Lucky.DEFAULT_RULES):[];
           if(!d.luckyGens)d.luckyGens=[];
-          return d;
+          return migrateRules(d);
         }
       }
     }catch(e){}
@@ -23,6 +37,7 @@
     if(!s.lucky)s.lucky=[];
     if(!s.luckyRules)s.luckyRules=window.Lucky?clone(window.Lucky.DEFAULT_RULES):[];
     if(!s.luckyGens)s.luckyGens=[];
+    migrateRules(s);
     localStorage.setItem(KEY,JSON.stringify(s));
     return s;
   }

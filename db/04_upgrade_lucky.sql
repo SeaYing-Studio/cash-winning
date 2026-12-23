@@ -22,9 +22,9 @@ BEGIN
 END;
 /
 COMMENT ON TABLE  T_LUCKY IS '我的幸运数字：自定义录入的数字池';
-COMMENT ON COLUMN T_LUCKY.VAL IS '数字值，生成时按彩种范围筛选为候选池';
+COMMENT ON COLUMN T_LUCKY.VAL IS '数字值 1–40（覆盖各彩种号码范围），生成时按彩种范围筛选为候选池';
 
--- 2. 随机生成规则（可自定义增删、启停、权重）
+-- 2. 随机生成规则（可自定义增删、启停、整数倍数）
 DECLARE n NUMBER;
 BEGIN
   SELECT COUNT(*) INTO n FROM USER_TABLES WHERE TABLE_NAME='T_LUCKY_RULE';
@@ -66,3 +66,11 @@ BEGIN
 END;
 /
 COMMENT ON TABLE  T_LUCKY_GEN IS '随机生成留痕：规则因子、种子与生成的多组号码';
+
+-- 4. V0.7 规则迁移：早期演示的「纪念日尾数」→「本次种子数」，并补齐 seed 项
+UPDATE T_LUCKY_RULE SET RULE_KEY='seed', NAME='本次种子数' WHERE NAME='纪念日尾数';
+INSERT INTO T_LUCKY_RULE (ID,RULE_KEY,NAME,RULE_TYPE,RULE_VALUE,WEIGHT,ENABLED,SORT_NO,CREATED_AT)
+SELECT RAWTOHEX(SYS_GUID()),'seed','本次种子数','manual','1',1,1,99,SYSDATE FROM DUAL
+WHERE (SELECT COUNT(*) FROM T_LUCKY_RULE) > 0
+  AND (SELECT COUNT(*) FROM T_LUCKY_RULE WHERE RULE_KEY='seed') = 0;
+COMMIT;

@@ -1,7 +1,8 @@
 /* 应用层：页面渲染与交互 */
 (function(){
   const {GAMES,match,fmtNums,decodeCode}=window.Engine;
-  const {WEATHER_OPTIONS,MOOD_OPTIONS,DEFAULT_RULES,autoFactors,generateLucky,buildTrend}=window.Lucky;
+  const {WEATHER_OPTIONS,MOOD_OPTIONS,DEFAULT_RULES,LUCKY_MIN,LUCKY_MAX,LUCKY_SEPARATOR,autoFactors,generateLucky,buildTrend}=window.Lucky;
+  const {THEME_PRESETS,findPreset,customTheme,cssVars}=window.Themes;
   const {load,save,uid,now,clone}=window.Store;
 
   let DB=load();
@@ -11,7 +12,8 @@
   let periodMode='auto',drawMonth='';
   let scanDecodeResult=null;
   let expandedTicketId=null;
-  let luckyRulesDraft=null,luckyResult=null;
+  let luckyRulesDraft=null,luckyResult=null,luckyPicked=[];
+  const THEME_KEY='lotto_theme_v1';
 
   function persist(){save(DB)}
   function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -462,13 +464,13 @@
       return `<div class="rule-row ${r.enabled===false?'off':''}">
         <input type="checkbox" ${r.enabled!==false?'checked':''} onchange="onLuckyRuleChange(${i},'enabled',this.checked)" title="启用/停用">
         <span class="rn">${esc(r.name)}</span><span class="rt">${isAuto?'auto':'manual'}</span>${valHtml}
-        <input class="inp rw" type="number" min="0" max="5" step="0.5" title="权重 0–5" value="${r.weight}" onchange="onLuckyRuleChange(${i},'weight',this.value)">
+        <input class="inp rw" type="number" min="0" max="10" step="1" title="整数倍 0–10" value="${r.weight}" onchange="onLuckyRuleChange(${i},'weight',this.value)"><span class="rm">倍</span>
         <span class="rk" onclick="delLuckyRule(${i})" title="删除">×</span></div>`;
     }).join('')||'<div class="meta">暂无规则，点「+ 自定义规则」添加。</div>';
   }
   function onLuckyRuleChange(i,field,v){
     const list=ruleDraft();if(!list[i])return;
-    list[i][field]=field==='enabled'?!!v:(field==='weight'?Number(v):v);
+    list[i][field]=field==='enabled'?!!v:(field==='weight'?Math.max(0,Math.min(10,Math.round(Number(v)||0))):v);
     if(field==='enabled')renderLuckyRules();
   }
   function addLuckyRule(){
@@ -477,12 +479,32 @@
   }
   function delLuckyRule(i){ruleDraft().splice(i,1);renderLuckyRules()}
   function saveLuckyRules(){DB.luckyRules=clone(ruleDraft());luckyRulesDraft=null;persist();renderLucky();openModal('已保存','<p>随机规则已保存，下次生成即按新规则参与。</p>')}
-  function resetLuckyRules(){DB.luckyRules=clone(DEFAULT_RULES);luckyRulesDraft=null;persist();renderLucky();openModal('已恢复','<p>已恢复默认规则（今天的日期 / 农历 / 星期 / 天气 / 心情）。</p>')}
-  function pickLuckyDigit(n){document.getElementById('luckyInput').value=n}
+  function resetLuckyRules(){DB.luckyRules=clone(DEFAULT_RULES);luckyRulesDraft=null;persist();renderLucky();openModal('已恢复','<p>已恢复默认规则（今天的日期 / 农历 / 星期 / 天气 / 心情 / 本次种子数）。</p>')}
+  /* 点选为主：1–40 网格，可多选，批量保存 */
+  function renderLuckyPick(){
+    const box=document.getElementById('luckyPick');if(!box)return;
+    const saved=new Set(DB.lucky.map(x=>x.val));
+    box.innerHTML=Array.from({length:LUCKY_MAX-LUCKY_MIN+1},(_,i)=>{
+      const n=LUCKY_MIN+i;
+      const cls=(luckyPicked.includes(n)?'on ':'');
+      return `<div class="ball ${cls}${saved.has(n)?'saved':''}" title="${saved.has(n)?'已入库':'点击选择'}" onclick="toggleLuckyPick(${n})">${n}</div>`;
+    }).join('');
+    const c=document.getElementById('luckyPickCount');if(c)c.textContent='已选 '+luckyPicked.length+' 个';
+  }
+  function toggleLuckyPick(n){const i=luckyPicked.indexOf(n);if(i>=0)luckyPicked.splice(i,1);else luckyPicked.push(n);renderLuckyPick()}
+  function clearLuckyPick(){luckyPicked=[];renderLuckyPick()}
+  function saveLuckyPick(){
+    if(!luckyPicked.length){openModal('提示','<p>请先在 1–40 中点选数字，再点「保存所选」。</p>');return}
+    const note=document.getElementById('luckyNote').value.trim();
+    const exists=new Set(DB.lucky.map(x=>x.val));let added=0;
+    for(const v of luckyPicked.slice().sort((a,b)=>a-b)){if(exists.has(v))continue;DB.lucky.push({id:uid(),val:v,note,createdAt:now()});exists.add(v);added++}
+    DB.lucky.sort((a,b)=>a.val-b.val);luckyPicked=[];persist();renderLucky();
+    openModal('已保存',`<p>新增 ${added} 个幸运数字${added<1?'（所选均已存在）':''}。</p>`);
+  }
   function addLucky(){
     const raw=document.getElementById('luckyInput').value.trim(),note=document.getElementById('luckyNote').value.trim();
-    const vals=raw.split(/[\s,，、]+/).filter(Boolean).map(Number);
-    if(!vals.length||vals.some(v=>!Number.isInteger(v)||v<0||v>99)){openModal('提示','<p>请输入 0–99 的整数，多个数字可用逗号或空格分隔。</p>');return}
+    const vals=raw.split(LUCKY_SEPARATOR).filter(Boolean).map(Number);
+    if(!vals.length||vals.some(v=>!Number.isInteger(v)||v<LUCKY_MIN||v>LUCKY_MAX)){openModal('提示',`<p>请输入 ${LUCKY_MIN}–${LUCKY_MAX} 的整数，多个数字可用逗号、分号、顿号或空格分隔。</p>`);return}
     const exists=new Set(DB.lucky.map(x=>x.val));let added=0;
     for(const v of vals){if(exists.has(v))continue;DB.lucky.push({id:uid(),val:v,note,createdAt:now()});exists.add(v);added++}
     DB.lucky.sort((a,b)=>a.val-b.val);
@@ -518,7 +540,7 @@
   function renderLucky(){
     const gs=document.getElementById('luckyGame');
     if(!gs.options.length)gs.innerHTML=Object.keys(GAMES).map(k=>`<option value="${k}">${GAMES[k].name}</option>`).join('');
-    document.getElementById('luckyPick').innerHTML=Array.from({length:10},(_,i)=>`<div class="ball digit" onclick="pickLuckyDigit(${i})">${i}</div>`).join('');
+    renderLuckyPick();
     document.getElementById('luckyCount').textContent=DB.lucky.length+' 个数字';
     document.getElementById('luckyList').innerHTML=DB.lucky.length
       ? DB.lucky.map(x=>`<span class="lucky-chip"><b>${x.val}</b>${x.note?`<small>${esc(x.note)}</small>`:''}<span class="lk-x" onclick="delLucky('${x.id}')">×</span></span>`).join('')
@@ -531,7 +553,8 @@
     document.getElementById('luckyGenTable').innerHTML='<thead><tr><th>彩种</th><th>期号</th><th>组数</th><th>规则因子</th><th>生成时间</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="meta">暂无生成记录</td></tr>')+'</tbody>';
   }
   window.onLuckyRuleChange=onLuckyRuleChange;window.addLuckyRule=addLuckyRule;window.delLuckyRule=delLuckyRule;window.saveLuckyRules=saveLuckyRules;window.resetLuckyRules=resetLuckyRules;
-  window.pickLuckyDigit=pickLuckyDigit;window.addLucky=addLucky;window.delLucky=delLucky;window.doLuckyGenerate=doLuckyGenerate;window.saveLuckyAsTicket=saveLuckyAsTicket;window.onLuckyGameChange=onLuckyGameChange;
+  window.addLucky=addLucky;window.delLucky=delLucky;window.doLuckyGenerate=doLuckyGenerate;window.saveLuckyAsTicket=saveLuckyAsTicket;window.onLuckyGameChange=onLuckyGameChange;
+  window.toggleLuckyPick=toggleLuckyPick;window.clearLuckyPick=clearLuckyPick;window.saveLuckyPick=saveLuckyPick;
 
   /* ---------- 历次录入 ---------- */
   function renderTickets(){
@@ -606,11 +629,40 @@
   function importData(el){
     const f=el.files[0];if(!f)return;
     const r=new FileReader();
-    r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.tickets||!d.draws||!d.queries)throw 0;DB=d;if(!DB.scans)DB.scans=[];if(!DB.lucky)DB.lucky=[];if(!DB.luckyRules)DB.luckyRules=clone(DEFAULT_RULES);if(!DB.luckyGens)DB.luckyGens=[];luckyRulesDraft=null;luckyResult=null;persist();alert('导入成功');render()}catch(e){alert('文件格式不正确')}};
+    r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.tickets||!d.draws||!d.queries)throw 0;DB=d;if(!DB.scans)DB.scans=[];if(!DB.lucky)DB.lucky=[];if(!DB.luckyRules)DB.luckyRules=clone(DEFAULT_RULES);if(!DB.luckyGens)DB.luckyGens=[];luckyRulesDraft=null;luckyResult=null;luckyPicked=[];persist();alert('导入成功');render()}catch(e){alert('文件格式不正确')}};
     r.readAsText(f);el.value='';
   }
-  function resetData(){if(!confirm('恢复示例数据会清空当前所有记录，确定？'))return;DB=clone(window.SEED);DB.scans=[];if(!DB.lucky)DB.lucky=[];DB.luckyRules=clone(DEFAULT_RULES);DB.luckyGens=[];luckyRulesDraft=null;luckyResult=null;persist();render()}
+  function resetData(){if(!confirm('恢复示例数据会清空当前所有记录，确定？'))return;DB=clone(window.SEED);DB.scans=[];if(!DB.lucky)DB.lucky=[];DB.luckyRules=clone(DEFAULT_RULES);DB.luckyGens=[];luckyRulesDraft=null;luckyResult=null;luckyPicked=[];persist();render()}
   window.exportData=exportData;window.importData=importData;window.resetData=resetData;
+
+  /* ---------- V0.7 界面风格切换 ---------- */
+  function readTheme(){try{return JSON.parse(localStorage.getItem(THEME_KEY)||'null')}catch(e){return null}}
+  function themeIdFromUrl(){const u=new URLSearchParams(location.search).get('theme');return u&&THEME_PRESETS.some(t=>t.id===u)?u:null}
+  function writeTheme(v){try{localStorage.setItem(THEME_KEY,JSON.stringify(v))}catch(e){}}
+  function setThemeVars(t){const v=cssVars(t);for(const k in v)document.documentElement.style.setProperty(k,v[k]);document.documentElement.setAttribute('data-theme',t.id)}
+  function clearThemeVars(){const v=cssVars(findPreset('festive'));for(const k in v)document.documentElement.style.removeProperty(k);document.documentElement.removeAttribute('data-theme')}
+  function themeColors(){return {primary:document.getElementById('thPrimary').value,bg:document.getElementById('thBg').value,card:document.getElementById('thCard').value}}
+  function renderTheme(){
+    const grid=document.getElementById('themeGrid');if(!grid)return;
+    const s=readTheme(),active=themeIdFromUrl()||(s&&s.custom?'custom':(s&&s.preset||'festive'));
+    grid.innerHTML=THEME_PRESETS.map(t=>`<div class="theme-card ${active===t.id?'on':''}" onclick="pickTheme('${t.id}')"><div class="theme-sw"><i style="background:${t.bg}"></i><i style="background:${t.card}"></i><i class="p" style="background:${t.primary}"></i></div><div class="theme-name">${t.name}${active===t.id?'<em>使用中</em>':''}</div><div class="theme-desc">${t.desc}</div></div>`).join('');
+    const cur=document.getElementById('themeCurrent');if(cur)cur.textContent='当前：'+(active==='custom'?'自定义配色':findPreset(active).name);
+    const pv=document.getElementById('thPreview');
+    if(pv){const c=s&&s.custom?s.custom:{primary:'#D83B5B',bg:'#FFF6F8',card:'#FFFFFF'};pv.innerHTML=`<span style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${c.primary}"></span><span style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${c.bg};border:1px solid var(--border)"></span>主色 · 背景 · 卡片`}
+  }
+  function pickTheme(id){setThemeVars(findPreset(id));writeTheme({preset:id});renderTheme()}
+  function previewCustomTheme(){
+    const c=themeColors();setThemeVars(customTheme(c));
+    const pv=document.getElementById('thPreview');
+    if(pv)pv.innerHTML=`<span style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${c.primary}"></span><span style="display:inline-block;width:12px;height:12px;border-radius:2px;background:${c.bg};border:1px solid var(--border)"></span>预览中 · 未保存`;
+  }
+  function applyCustomTheme(){const c=themeColors();setThemeVars(customTheme(c));writeTheme({custom:c});renderTheme();openModal('已应用','<p>自定义配色已应用并保存在浏览器本地。</p>')}
+  function resetTheme(){clearThemeVars();try{localStorage.removeItem(THEME_KEY)}catch(e){}renderTheme();openModal('已恢复','<p>界面风格已恢复默认（喜庆浅粉）。</p>')}
+  function initTheme(){
+    const u=themeIdFromUrl();if(u){setThemeVars(findPreset(u));writeTheme({preset:u});return}
+    const s=readTheme();if(s&&s.custom)setThemeVars(customTheme(s.custom));else if(s&&s.preset&&s.preset!=='festive')setThemeVars(findPreset(s.preset))
+  }
+  window.pickTheme=pickTheme;window.previewCustomTheme=previewCustomTheme;window.applyCustomTheme=applyCustomTheme;window.resetTheme=resetTheme;
 
   function render(){
     if(page==='dashboard')renderDashboard();
@@ -622,9 +674,11 @@
     else if(page==='tickets')renderTickets();
     else if(page==='queries')renderQueries();
     else if(page==='stats')renderStats();
+    renderTheme();
   }
 
-  // 支持 #trend / #lucky 或 ?page=trend 直达页，方便分享与核对设计稿
+  // 支持 #trend / #lucky / #system 或 ?page=trend 直达页，方便分享与核对设计稿
   const initPage=(location.hash||'').replace(/^#/,'')||new URLSearchParams(location.search).get('page')||'dashboard';
+  initTheme();
   go(document.getElementById('page-'+initPage)?initPage:'dashboard');
 })();
