@@ -35,5 +35,13 @@ export const api = {
   fetchCheck: () => req('/fetch/check', { method: 'POST', body: {} }),
   fetchPeriod: (gameCode, period) => req('/fetch/period', { method: 'POST', body: { gameCode, period } }),
   fetchRecent: (gameCode, count) => req('/fetch/recent', { method: 'POST', body: { gameCode, count } }),
-  fetchLogs: limit => req('/fetch/logs?limit=' + (limit || 50))
+  fetchLogs: limit => req('/fetch/logs?limit=' + (limit || 50)),
+  fetchSina: (gameCode, count) => req('/fetch/sina', { method: 'POST', body: { gameCode, count } }),
+  trend: (game, limit) => req(`/trend?game=${game}&limit=${limit || 30}`),
+  lucky: () => req('/lucky'),
+  addLuckyNumber: (val, note) => req('/lucky/numbers', { method: 'POST', body: { val, note } }),
+  delLuckyNumber: id => req('/lucky/numbers/' + id, { method: 'DELETE' }),
+  saveLuckyRules: rules => req('/lucky/rules', { method: 'POST', body: { rules } }),
+  generateLucky: payload => req('/lucky/generate', { method: 'POST', body: payload }),
+  luckyGens: limit => req('/lucky/gens?limit=' + (limit || 10))
 };

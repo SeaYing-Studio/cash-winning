@@ -1,6 +1,7 @@
 /* 应用层：页面渲染与交互 */
 (function(){
   const {GAMES,match,fmtNums,decodeCode}=window.Engine;
+  const {WEATHER_OPTIONS,MOOD_OPTIONS,DEFAULT_RULES,autoFactors,generateLucky,buildTrend}=window.Lucky;
   const {load,save,uid,now,clone}=window.Store;
 
   let DB=load();
@@ -10,6 +11,7 @@
   let periodMode='auto',drawMonth='';
   let scanDecodeResult=null;
   let expandedTicketId=null;
+  let luckyRulesDraft=null,luckyResult=null;
 
   function persist(){save(DB)}
   function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -34,7 +36,7 @@
     document.getElementById('mask').classList.add('show');
   }
   function closeModal(){document.getElementById('mask').classList.remove('show')}
-  window.openModal=openModal;window.closeModal=closeModal;
+  window.openModal=openModal;window.closeModal=closeModal;window.go=go;
 
   /* ---------- 工作台 ---------- */
   function renderDashboard(){
@@ -115,14 +117,9 @@
   function renderBalls(el,cfg,arr,hits,fn){
     const total=cfg.max-cfg.min+1;
     const wrap=document.getElementById(el);
-    // 号码多的前区（双色球红球33个 / 大乐透前区35个）折成三行显示，避免挤成一条长龙
-    if(total>20){
-      wrap.style.display='grid';
-      wrap.style.gridTemplateColumns='repeat('+Math.ceil(total/3)+',30px)';
-    }else{
-      wrap.style.display='flex';
-      wrap.style.gridTemplateColumns='';
-    }
+    // 前区号码默认一行铺开，随容器宽度自适应折行（不再固定三行 grid）
+    wrap.style.display='flex';
+    wrap.style.gridTemplateColumns='';
     let h='';
     for(let i=cfg.min;i<=cfg.max;i++){
       const idx=arr.indexOf(i);
@@ -394,6 +391,148 @@
   }
   window.protoFetchCurrent=protoFetchCurrent;window.protoFetchRecent=protoFetchRecent;window.protoCheckSources=protoCheckSources;
 
+  /* ---------- V0.6 基本走势图（原型基于本地 draws 计算，不联网） ---------- */
+  const SINA_LOTTO={ssq:'ssq',fc3d:'3d',dlt:'dlt',pl3:'p3'};
+  function pad2(n){return String(n).padStart(2,'0')}
+  function trendCell(c,cls,sep){
+    const k=cls==='digit'?'digit':cls;
+    return `<td class="${c.cont?'tb-cont ':''}${sep?'sep':''}">${c.hit?`<span class="tb-ball ${k}">${pad2(c.n)}</span>`:`<span class="tb-omit">${c.omit}</span>`}</td>`;
+  }
+  function renderTrend(){
+    const gs=document.getElementById('trendGame'),ls=document.getElementById('trendLimit');
+    if(!gs.options.length)gs.innerHTML=Object.keys(GAMES).map(k=>`<option value="${k}">${GAMES[k].name}</option>`).join('');
+    const game=gs.value||'ssq',limit=Number(ls.value)||30;
+    const g=GAMES[game];
+    const t=buildTrend({gameCode:game,draws:DB.draws,limit});
+    document.getElementById('trendTitle').textContent=g.name+' · 基本走势';
+    document.getElementById('trendSub').textContent=`近 ${t.total} 期 · ${g.front.label} ${g.front.min}–${g.front.max}${g.back?' / '+g.back.label+' '+g.back.min+'–'+g.back.max:''}`;
+    let h='<thead><tr><th rowspan="2">期号</th><th rowspan="2">开奖号码</th>';
+    h+=`<th class="area-f" colspan="${t.colsF.length}">${g.front.label}分布（${g.front.min}–${g.front.max}）</th>`;
+    if(t.colsB.length)h+=`<th class="area-b" colspan="${t.colsB.length}">${g.back.label}分布（${g.back.min}–${g.back.max}）</th>`;
+    h+='<th colspan="2">形态</th></tr><tr>';
+    h+=t.colsF.map(n=>`<th>${pad2(n)}</th>`).join('');
+    h+=t.colsB.map(n=>`<th>${pad2(n)}</th>`).join('');
+    h+='<th>和值</th><th>奇:偶</th></tr></thead><tbody>';
+    if(!t.rows.length)h+='<tr><td colspan="'+(4+t.colsF.length+t.colsB.length)+'" class="meta">该彩种暂无开奖数据。正式版可在上方「同步官方最近 N 期」或「从新浪补齐」后查看走势。</td></tr>';
+    for(const r of t.rows){
+      h+=`<tr><td class="period">${esc(r.period)}</td><td class="nums">${fmtNums(r.front)}${r.back.length?' / '+fmtNums(r.back):''}</td>`;
+      h+=r.fCells.map(c=>trendCell(c,g.front.cls,false)).join('');
+      h+=r.bCells.map((c,i)=>trendCell(c,g.back.cls,i===0)).join('');
+      h+=`<td>${r.sum}</td><td>${r.odd}:${r.front.length-r.odd}</td></tr>`;
+    }
+    h+='</tbody>';
+    document.getElementById('trendTable').innerHTML=h;
+    // 统计表
+    const rowsDef=[['出现次数','appear'],['平均遗漏','avgOmit'],['最大遗漏','maxOmit'],['当前遗漏','curOmit']];
+    let s='<thead><tr><th>统计项</th>'+t.colsF.map(n=>`<th>${pad2(n)}</th>`).join('')+t.colsB.map(n=>`<th>${pad2(n)}</th>`).join('')+'</tr></thead><tbody>';
+    for(const [lb,k] of rowsDef){
+      s+='<tr><td class="stat-lb">'+lb+'</td>'+t.statF.map(x=>`<td>${x[k]}</td>`).join('')+t.statB.map(x=>`<td>${x[k]}</td>`).join('')+'</tr>';
+    }
+    document.getElementById('trendStat').innerHTML=s+'</tbody>';
+  }
+  function trendHint(text,cls){const h=document.getElementById('trendHint');if(h){h.className='draw-hint '+(cls||'');h.textContent=text}}
+  function protoTrendSync(){
+    trendHint(`正式版将从中国福彩网 / 中国体彩网同步 ${GAMES[document.getElementById('trendGame').value].name} 最近 ${document.getElementById('trendLimit').value} 期官方开奖结果，写入本机 Oracle 后走势图自动刷新。`,'loaded');
+    openModal('正式版 · 同步官方最近 N 期','<p>由本机 Node 后端请求官网前端 JSON 接口，逐期校验号码后写入 T_DRAW（记录来源、官方开奖日期、抓取时间），走势图基于本机数据重新计算。</p><p>用户手动触发，单次上限 100 期；官网内部接口非开放 API，仅限个人本机低频查询。</p>');
+  }
+  function protoTrendSina(){
+    trendHint('正式版将解析新浪彩票「基本走势图」页面内嵌的近 100 期开奖数据，只新增本地缺失的期号，标注来源 SINA(转载)，官方源结果始终优先。','loaded');
+    openModal('正式版 · 新浪走势页补齐','<p>参考页面：<span class="mono">lotto.sina.cn/viewlt/trend?lottoType=ssq&actionType=chzs&type=50</span></p><p>四彩种映射（实测）：双色球 ssq、福彩3D 3d、大乐透 dlt、排列三 p3。页面含一段 SEO 文本，内嵌近 100 期开奖号码，解析后按彩种规则校验，只补齐本地缺失期号。</p><p>这是<b>第三方转载页面，非官方数据源</b>，仅供观察历史走势；官方结果以中国福彩网 / 中国体彩网为准。</p>');
+  }
+  function protoTrendOpen(){
+    const game=document.getElementById('trendGame').value;
+    const u='https://lotto.sina.cn/viewlt/trend?lottoType='+SINA_LOTTO[game]+'&actionType=chzs&type=50';
+    trendHint('已在新窗口打开第三方新浪走势图页面（'+GAMES[game].name+'），仅作对照，本工具不依赖该页面展示数据。','loaded');
+    window.open(u,'_blank','noopener');
+  }
+  window.renderTrend=renderTrend;window.protoTrendSync=protoTrendSync;window.protoTrendSina=protoTrendSina;window.protoTrendOpen=protoTrendOpen;
+
+  /* ---------- V0.6 我的幸运号码 ---------- */
+  function ruleDraft(){if(!luckyRulesDraft)luckyRulesDraft=clone(DB.luckyRules||DEFAULT_RULES);return luckyRulesDraft}
+  function renderLuckyRules(){
+    const box=document.getElementById('luckyRules');if(!box)return;
+    const list=ruleDraft(),f=autoFactors();
+    box.innerHTML=list.map((r,i)=>{
+      const isAuto=r.type==='auto';
+      let valHtml;
+      if(isAuto){const v={date:f.date,lunar:f.lunar,weekday:f.weekday}[r.key]??'—';valHtml=`<span class="rt">自动 ${v}</span>`}
+      else if(r.key==='weather')valHtml=`<select class="inp rv" onchange="onLuckyRuleChange(${i},'value',this.value)">`+WEATHER_OPTIONS.map(o=>`<option value="${o.v}" ${String(o.v)===String(r.value)?'selected':''}>${o.label}</option>`).join('')+'</select>';
+      else if(r.key==='mood')valHtml=`<select class="inp rv" onchange="onLuckyRuleChange(${i},'value',this.value)">`+MOOD_OPTIONS.map(o=>`<option value="${o.v}" ${String(o.v)===String(r.value)?'selected':''}>${o.label}</option>`).join('')+'</select>';
+      else valHtml=`<input class="inp rv" value="${esc(r.value)}" placeholder="数值" oninput="onLuckyRuleChange(${i},'value',this.value)">`;
+      return `<div class="rule-row ${r.enabled===false?'off':''}">
+        <input type="checkbox" ${r.enabled!==false?'checked':''} onchange="onLuckyRuleChange(${i},'enabled',this.checked)" title="启用/停用">
+        <span class="rn">${esc(r.name)}</span><span class="rt">${isAuto?'auto':'manual'}</span>${valHtml}
+        <input class="inp rw" type="number" min="0" max="5" step="0.5" title="权重 0–5" value="${r.weight}" onchange="onLuckyRuleChange(${i},'weight',this.value)">
+        <span class="rk" onclick="delLuckyRule(${i})" title="删除">×</span></div>`;
+    }).join('')||'<div class="meta">暂无规则，点「+ 自定义规则」添加。</div>';
+  }
+  function onLuckyRuleChange(i,field,v){
+    const list=ruleDraft();if(!list[i])return;
+    list[i][field]=field==='enabled'?!!v:(field==='weight'?Number(v):v);
+    if(field==='enabled')renderLuckyRules();
+  }
+  function addLuckyRule(){
+    ruleDraft().push({key:'custom'+Date.now().toString(36),name:'自定义规则',type:'manual',value:'1',weight:1,enabled:true});
+    renderLuckyRules();
+  }
+  function delLuckyRule(i){ruleDraft().splice(i,1);renderLuckyRules()}
+  function saveLuckyRules(){DB.luckyRules=clone(ruleDraft());luckyRulesDraft=null;persist();renderLucky();openModal('已保存','<p>随机规则已保存，下次生成即按新规则参与。</p>')}
+  function resetLuckyRules(){DB.luckyRules=clone(DEFAULT_RULES);luckyRulesDraft=null;persist();renderLucky();openModal('已恢复','<p>已恢复默认规则（今天的日期 / 农历 / 星期 / 天气 / 心情）。</p>')}
+  function pickLuckyDigit(n){document.getElementById('luckyInput').value=n}
+  function addLucky(){
+    const raw=document.getElementById('luckyInput').value.trim(),note=document.getElementById('luckyNote').value.trim();
+    const vals=raw.split(/[\s,，、]+/).filter(Boolean).map(Number);
+    if(!vals.length||vals.some(v=>!Number.isInteger(v)||v<0||v>99)){openModal('提示','<p>请输入 0–99 的整数，多个数字可用逗号或空格分隔。</p>');return}
+    const exists=new Set(DB.lucky.map(x=>x.val));let added=0;
+    for(const v of vals){if(exists.has(v))continue;DB.lucky.push({id:uid(),val:v,note,createdAt:now()});exists.add(v);added++}
+    DB.lucky.sort((a,b)=>a.val-b.val);
+    persist();document.getElementById('luckyInput').value='';renderLucky();
+    openModal('已保存',`<p>新增 ${added} 个幸运数字${added<vals.length?`（${vals.length-added} 个已存在，跳过）`:''}。</p>`);
+  }
+  function delLucky(id){DB.lucky=DB.lucky.filter(x=>x.id!==id);persist();renderLucky()}
+  function renderLuckyResult(){
+    const box=document.getElementById('luckyResult');if(!box)return;
+    if(!luckyResult){box.innerHTML='';return}
+    const r=luckyResult,g=GAMES[r.gameCode];
+    let h=`<div class="gen-factors"><b>本次随机因子</b>　${esc(r.factors.text)}<div class="meta">候选池（幸运数字 ∩ ${g.front.label}范围）：${r.pool.front.length?r.pool.front.join(', '):'无'}${g.back?` ｜ ${g.back.label}：${r.pool.back.length?r.pool.back.join(', '):'无'}`:''} · 随机种子 ${r.seed} · ${esc(r.note)}</div></div>`;
+    h+='<div class="gen-grid">'+r.groups.map((x,i)=>`<div class="gen-card"><div class="gh"><span>第 ${x.no} 组</span><button class="btn btn-sm" onclick="saveLuckyAsTicket(${i})">存为一张票</button></div><div class="balls">${showBalls(g.front,x.front)}${g.back?showBalls(g.back,x.back):''}</div></div>`).join('')+'</div>';
+    box.innerHTML=h;
+  }
+  function onLuckyGameChange(){luckyResult=null;renderLuckyResult()}
+  function doLuckyGenerate(){
+    const game=document.getElementById('luckyGame').value;
+    const p=document.getElementById('luckyPeriod').value.trim();
+    const count=Number(document.getElementById('luckyCountSel').value)||5;
+    luckyResult=generateLucky({gameCode:game,period:p,count,luckyNumbers:DB.lucky.map(x=>x.val),rules:DB.luckyRules});
+    DB.luckyGens.unshift({id:uid(),gameCode:game,period:p,count:luckyResult.groups.length,factors:luckyResult.factors.text,seed:luckyResult.seed,groups:luckyResult.groups.map(x=>({front:x.front,back:x.back})),createdAt:now()});
+    persist();renderLuckyResult();renderLucky();
+  }
+  function saveLuckyAsTicket(i){
+    const r=luckyResult;if(!r)return;
+    const p=document.getElementById('luckyPeriod').value.trim();
+    if(!p){openModal('提示','<p>请先填写期号，再保存为一张票。</p>');return}
+    const x=r.groups[i];
+    DB.tickets.unshift({id:uid(),gameCode:r.gameCode,period:p,numbers:{front:[...x.front],back:[...x.back]},amount:'2',inputType:'幸运生成',barcodeRaw:'',scanDecode:'',createdAt:now(),note:'幸运号码随机生成 第'+(i+1)+'组'});
+    persist();openModal('已保存',`<p>第 ${i+1} 组号码已保存到「历次录入」。</p>`);
+  }
+  function renderLucky(){
+    const gs=document.getElementById('luckyGame');
+    if(!gs.options.length)gs.innerHTML=Object.keys(GAMES).map(k=>`<option value="${k}">${GAMES[k].name}</option>`).join('');
+    document.getElementById('luckyPick').innerHTML=Array.from({length:10},(_,i)=>`<div class="ball digit" onclick="pickLuckyDigit(${i})">${i}</div>`).join('');
+    document.getElementById('luckyCount').textContent=DB.lucky.length+' 个数字';
+    document.getElementById('luckyList').innerHTML=DB.lucky.length
+      ? DB.lucky.map(x=>`<span class="lucky-chip"><b>${x.val}</b>${x.note?`<small>${esc(x.note)}</small>`:''}<span class="lk-x" onclick="delLucky('${x.id}')">×</span></span>`).join('')
+      : '<span class="meta">暂无幸运数字，点选或输入后保存。</span>';
+    renderLuckyRules();
+    const f=autoFactors();
+    document.getElementById('luckyFactorBox').innerHTML=`<b>今日自动因子</b>　${f.dateLabel}（日 ${f.date}） · ${f.lunarLabel}（${f.lunar}） · ${f.weekdayLabel}（${f.weekday}）<div class="meta">自动因子与手动规则值共同决定本次随机种子；点「保存规则」后生效。</div>`;
+    const rows=DB.luckyGens.slice(0,8).map(x=>`<tr><td>${gameName(x.gameCode)}</td><td>${esc(x.period||'—')}</td><td>${x.count} 组</td><td class="meta">${esc(x.factors)}</td><td class="meta">${esc(x.createdAt)}</td></tr>`).join('');
+    document.getElementById('luckyGenCount').textContent=DB.luckyGens.length+' 次';
+    document.getElementById('luckyGenTable').innerHTML='<thead><tr><th>彩种</th><th>期号</th><th>组数</th><th>规则因子</th><th>生成时间</th></tr></thead><tbody>'+(rows||'<tr><td colspan="5" class="meta">暂无生成记录</td></tr>')+'</tbody>';
+  }
+  window.onLuckyRuleChange=onLuckyRuleChange;window.addLuckyRule=addLuckyRule;window.delLuckyRule=delLuckyRule;window.saveLuckyRules=saveLuckyRules;window.resetLuckyRules=resetLuckyRules;
+  window.pickLuckyDigit=pickLuckyDigit;window.addLucky=addLucky;window.delLucky=delLucky;window.doLuckyGenerate=doLuckyGenerate;window.saveLuckyAsTicket=saveLuckyAsTicket;window.onLuckyGameChange=onLuckyGameChange;
+
   /* ---------- 历次录入 ---------- */
   function renderTickets(){
     const fg=document.getElementById('filterGame'),fp=document.getElementById('filterPeriod');
@@ -427,7 +566,7 @@
     persist();expandedTicketId=id;renderTickets();
   }
   function delTicket(id){if(!confirm('删除这张票？相关查询结果也会一并删除'))return;DB.tickets=DB.tickets.filter(t=>t.id!==id);DB.queries=DB.queries.filter(q=>q.ticketId!==id);if(expandedTicketId===id)expandedTicketId=null;persist();renderTickets()}
-  window.requery=requery;window.delTicket=delTicket;
+  window.requery=requery;window.delTicket=delTicket;window.renderTickets=renderTickets;
 
   /* ---------- 查询结果 ---------- */
   function renderQueries(){
@@ -467,10 +606,10 @@
   function importData(el){
     const f=el.files[0];if(!f)return;
     const r=new FileReader();
-    r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.tickets||!d.draws||!d.queries)throw 0;DB=d;if(!DB.scans)DB.scans=[];persist();alert('导入成功');render()}catch(e){alert('文件格式不正确')}};
+    r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.tickets||!d.draws||!d.queries)throw 0;DB=d;if(!DB.scans)DB.scans=[];if(!DB.lucky)DB.lucky=[];if(!DB.luckyRules)DB.luckyRules=clone(DEFAULT_RULES);if(!DB.luckyGens)DB.luckyGens=[];luckyRulesDraft=null;luckyResult=null;persist();alert('导入成功');render()}catch(e){alert('文件格式不正确')}};
     r.readAsText(f);el.value='';
   }
-  function resetData(){if(!confirm('恢复示例数据会清空当前所有记录，确定？'))return;DB=clone(window.SEED);DB.scans=[];persist();render()}
+  function resetData(){if(!confirm('恢复示例数据会清空当前所有记录，确定？'))return;DB=clone(window.SEED);DB.scans=[];if(!DB.lucky)DB.lucky=[];DB.luckyRules=clone(DEFAULT_RULES);DB.luckyGens=[];luckyRulesDraft=null;luckyResult=null;persist();render()}
   window.exportData=exportData;window.importData=importData;window.resetData=resetData;
 
   function render(){
@@ -478,10 +617,14 @@
     else if(page==='scan')renderScan();
     else if(page==='entry')renderEntry();
     else if(page==='draws')renderDraws();
+    else if(page==='trend')renderTrend();
+    else if(page==='lucky')renderLucky();
     else if(page==='tickets')renderTickets();
     else if(page==='queries')renderQueries();
     else if(page==='stats')renderStats();
   }
 
-  go('dashboard');
+  // 支持 #trend / #lucky 或 ?page=trend 直达页，方便分享与核对设计稿
+  const initPage=(location.hash||'').replace(/^#/,'')||new URLSearchParams(location.search).get('page')||'dashboard';
+  go(document.getElementById('page-'+initPage)?initPage:'dashboard');
 })();

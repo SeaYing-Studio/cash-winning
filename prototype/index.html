@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="彩票号码查询匹配小工具原型：录入我的号码、扫码识票、匹配开奖结果、留存历次记录">
-  <title>彩票号码查询匹配小工具 · 交互原型 V0.5</title>
-  <link rel="stylesheet" href="css/style.css?v=10">
+  <title>彩票号码查询匹配小工具 · 交互原型 V0.6</title>
+  <link rel="stylesheet" href="css/style.css?v=11">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -19,11 +19,13 @@
   <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="3.6" rx="5.5" ry="2"/><path d="M2.5 3.6v8.8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V3.6M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></symbol>
   <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"/></symbol>
   <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v4M8 4.9v.1"/></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 1.8 9.9 5.8 14.2 6.2 11 9.1 12 13.4 8 11.3 4 13.4 5 9.1 1.8 6.2 6.1 5.8Z"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 16 16"><path d="M2 12.2 6 8.2 9 10.2 14 4.2M11 4.2h3v3"/></symbol>
 </svg>
 
 <div class="app">
   <header class="topbar">
-    <div class="brand"><span class="logo">彩</span>彩票号码查询匹配小工具<span class="ver">V0.5 · 原型</span></div>
+    <div class="brand"><span class="logo">彩</span>彩票号码查询匹配小工具<span class="ver">V0.6 · 原型</span></div>
     <div class="top-sep"></div>
     <div class="top-nav">
       <span data-page="dashboard" class="on">工作台</span>
@@ -46,6 +48,7 @@
       <div class="side-group-title">我的彩票</div>
       <div class="nav-item" data-page="scan"><svg class="ic16"><use href="#i-scan"/></svg>扫码识票</div>
       <div class="nav-item" data-page="entry"><svg class="ic16"><use href="#i-in"/></svg>号码录入</div>
+      <div class="nav-item" data-page="lucky"><svg class="ic16"><use href="#i-star"/></svg>幸运号码</div>
     </div>
     <div class="side-group">
       <div class="side-group-title">数据与查询</div>
@@ -55,6 +58,7 @@
     </div>
     <div class="side-group">
       <div class="side-group-title">分析与设置</div>
+      <div class="nav-item" data-page="trend"><svg class="ic16"><use href="#i-trend"/></svg>基本走势图</div>
       <div class="nav-item" data-page="stats"><svg class="ic16"><use href="#i-chart"/></svg>统计报表</div>
       <div class="nav-item" data-page="system"><svg class="ic16"><use href="#i-gear"/></svg>设置与备份</div>
     </div>
@@ -148,6 +152,53 @@
       </div>
     </section>
 
+    <!-- 幸运号码 -->
+    <section class="page" id="page-lucky">
+      <div class="page-head">
+        <div><div class="crumb">我的彩票 / <b>幸运号码</b></div><div class="page-title">幸运号码</div><div class="page-desc">自定义录入幸运数字，配置随机规则；选彩种后一键生成多组符合该彩种规则的号码，可保存为票并留痕</div></div>
+      </div>
+      <div class="grid g21">
+        <div class="card">
+          <div class="card-h"><div class="card-t">我的幸运数字</div><div class="card-sub" id="luckyCount"></div></div>
+          <label class="fl">点选数字（0–9，点击填入输入框）</label>
+          <div class="balls" id="luckyPick"></div>
+          <div class="form-row" style="margin-top:10px">
+            <input class="inp" id="luckyInput" placeholder="自定义输入数字，如 12 或 3,8,23" style="flex:1;min-width:170px" onkeydown="if(event.key==='Enter')addLucky()">
+            <input class="inp" id="luckyNote" placeholder="备注（可选）" style="width:130px">
+            <button class="btn btn-p" onclick="addLucky()">保存数字</button>
+          </div>
+          <div class="hint">已保存的数字即为「候选池」：生成时先按彩种号码范围筛出符合条件的数字，加权优先抽出，不足部分从全范围补齐。</div>
+          <div class="lucky-list" id="luckyList"></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><div class="card-t">随机规则</div><button class="btn btn-sm" onclick="addLuckyRule()">+ 自定义规则</button></div>
+          <div id="luckyRules"></div>
+          <div class="form-row" style="margin-top:10px">
+            <button class="btn" onclick="saveLuckyRules()">保存规则</button>
+            <button class="btn" onclick="resetLuckyRules()">恢复默认</button>
+          </div>
+          <div class="hint">auto = 系统自动取值（今天的日期、农历、星期）；manual = 操作者选择/填写（天气、心情或自定义项）。权重 0–5，停用则不参与。规则数值与幸运数字共同决定种子化随机序列，再叠加系统随机算法。</div>
+          <div class="alert a-info" style="margin-top:10px" id="luckyFactorBox"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">随机生成</div><div class="card-sub">娱乐性选号辅助，不提高中奖概率</div></div>
+        <div class="form-row">
+          <span class="meta">彩种</span><select class="inp" id="luckyGame" onchange="onLuckyGameChange()"></select>
+          <span class="meta">期号</span><input class="inp" id="luckyPeriod" placeholder="如 2026148" style="width:130px">
+          <span class="meta">生成组数</span><select class="inp" id="luckyCountSel"><option>3</option><option selected>5</option><option>8</option><option>10</option></select>
+          <button class="btn btn-p" onclick="doLuckyGenerate()">随机生成</button>
+        </div>
+        <div class="hint">选好彩种 → 点「随机生成」：先用幸运数字筛出本彩种范围内的候选池，再叠加本次规则因子与系统随机算法，一次生成多组号码。每组可直接「存为一张票」。</div>
+        <div id="luckyResult"></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">生成留痕</div><div class="card-sub" id="luckyGenCount"></div></div>
+        <div class="tbl-wrap"><table id="luckyGenTable"></table></div>
+      </div>
+      <div class="alert a-warn">随机生成仅为娱乐性选号辅助，<b>不提高中奖概率</b>，不构成任何预测或投注建议。彩票开奖为独立随机事件，最终结果以官方公布为准。</div>
+    </section>
+
     <!-- 开奖数据 -->
     <section class="page" id="page-draws">
       <div class="page-head">
@@ -183,7 +234,7 @@
         </div>
         <input type="hidden" id="drawPeriod">
         <div class="draw-hint" id="drawHint" style="display:none"></div>
-        <div style="margin-top:12px"><label class="fl" id="drawFrontLabel"></label><div class="balls" id="drawFrontBalls"></div></div>
+        <div style="margin-top:12px"><label class="fl" id="drawFrontLabel"></label><div class="balls wide" id="drawFrontBalls"></div></div>
         <div id="drawBackArea" style="margin-top:8px"><label class="fl" id="drawBackLabel"></label><div class="balls" id="drawBackBalls"></div></div>
         <div style="margin-top:12px;display:flex;gap:8px">
           <button class="btn btn-p" onclick="saveDraw()">保存开奖数据</button>
@@ -222,6 +273,35 @@
         <div class="card-h"><div class="card-t">结果列表</div><div class="card-sub"><span class="td-tip">实心 = 中选 · 半透明 = 未中</span> · <span id="queryCount"></span></div></div>
         <div class="tbl-wrap"><table id="queryTable"></table></div>
       </div>
+    </section>
+
+    <!-- 基本走势图 -->
+    <section class="page" id="page-trend">
+      <div class="page-head">
+        <div><div class="crumb">分析与设置 / <b>基本走势图</b></div><div class="page-title">基本走势图</div><div class="page-desc">按彩种展示近 N 期号码分布矩阵、逐期遗漏与走势连线；数据来自本机开奖数据（官方抓取 / 新浪走势页补齐），页面不直连第三方</div></div>
+      </div>
+      <div class="fetchbar">
+        <div class="fetchbar-t">走势图数据与补齐 <span class="meta">原型仅展示设计 · 正式版由本机后端抓取</span></div>
+        <div class="form-row">
+          <span class="meta">彩种</span><select class="inp" id="trendGame" onchange="renderTrend()"></select>
+          <span class="meta">显示期数</span><select class="inp" id="trendLimit" onchange="renderTrend()"><option>30</option><option>50</option><option>100</option></select>
+          <button class="btn btn-p" onclick="protoTrendSync()">同步官方最近 N 期</button>
+          <button class="btn" onclick="protoTrendSina()">从新浪补齐近 100 期</button>
+          <button class="btn" onclick="protoTrendOpen()">在新浪打开原图 ↗</button>
+        </div>
+        <div class="hint">走势图完全基于本机 T_DRAW / 原型 draws 计算：号码分布矩阵中实心球为该期开出的号码，灰色数字为「当前遗漏」（连续未开期数），竖线表示与相邻期连号；底部给出出现次数、平均遗漏、最大遗漏、当前遗漏。补齐数据由用户手动触发，正式版写入本机 Oracle 并标注来源，<b>官方源结果始终优先，不被第三方转载覆盖</b>。</div>
+        <div class="draw-hint empty" id="trendHint">原型不联网；点击上方按钮可查看正式版的补齐行为与数据源说明。</div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t" id="trendTitle">双色球 · 基本走势</div><div class="card-sub" id="trendSub"></div></div>
+        <div class="trend-wrap"><table class="trend" id="trendTable"></table></div>
+        <div class="hint"><b>实心球</b> = 该期开出　<b>灰色数字</b> = 当前遗漏（连续未开出期数）　<b>竖线</b> = 与下方相邻期同一号码连号　<b>和值 / 奇数</b> = 前区号码形态。表格可横向滚动。</div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">号码统计</div><div class="card-sub">出现次数 / 平均遗漏 / 最大遗漏 / 当前遗漏</div></div>
+        <div class="trend-wrap"><table class="trend stat-tbl" id="trendStat"></table></div>
+      </div>
+      <div class="alert a-warn">走势图仅用于观察历史号码形态，<b>不能预测未来开奖结果</b>。新浪走势图页面为第三方转载，非官方数据源，仅用于补齐历史期数；正式开奖结果以中国福彩网 / 中国体彩网公布为准。</div>
     </section>
 
     <!-- 统计 -->
@@ -299,6 +379,7 @@
 <script src="data/seed.js?v=7"></script>
 <script src="js/store.js?v=7"></script>
 <script src="js/engine.js?v=7"></script>
-<script src="js/app.js?v=10"></script>
+<script src="js/lucky.js?v=1"></script>
+<script src="js/app.js?v=11"></script>
 </body>
 </html>

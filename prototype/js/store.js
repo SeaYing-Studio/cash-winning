@@ -11,12 +11,18 @@
         const d=JSON.parse(raw);
         if(d&&Array.isArray(d.tickets)&&Array.isArray(d.draws)&&Array.isArray(d.queries)){
           if(!d.scans)d.scans=[];
+          if(!d.lucky)d.lucky=[];
+          if(!d.luckyRules)d.luckyRules=window.Lucky?clone(window.Lucky.DEFAULT_RULES):[];
+          if(!d.luckyGens)d.luckyGens=[];
           return d;
         }
       }
     }catch(e){}
     const s=clone(window.SEED);
     if(!s.scans)s.scans=[];
+    if(!s.lucky)s.lucky=[];
+    if(!s.luckyRules)s.luckyRules=window.Lucky?clone(window.Lucky.DEFAULT_RULES):[];
+    if(!s.luckyGens)s.luckyGens=[];
     localStorage.setItem(KEY,JSON.stringify(s));
     return s;
   }

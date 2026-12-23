@@ -20,7 +20,11 @@ window.SEED = {
     {id:'q4',ticketId:'t4',gameCode:'ssq',period:'2024149',drawNumbers:{front:[3,8,14,20,27,16],back:[11]},hit:'红球 5/6 · 蓝球 1/1',level:'三等奖',prize:3000,queriedAt:'2026-12-17 22:05'},
     {id:'q5',ticketId:'t5',gameCode:'fc3d',period:'2024345',drawNumbers:{front:[4,7,2],back:[]},hit:'位置全对',level:'直选',prize:1040,queriedAt:'2026-12-21 21:25'}
   ],
-  scans: []
+  scans: [],
+  lucky: [
+    {id:'l1',val:7,note:'示例',createdAt:'2026-12-22 09:10'},
+    {id:'l2',val:23,note:'',createdAt:'2026-12-22 09:11'}
+  ]
 };
 
 /* 扫码演示码串（用于点击体验解码，非真实票数据） */
@@ -31,3 +35,14 @@ window.DEMO_CODES = [
   {label:'Code128示例',code:'A1B2C3D4E5'},
   {label:'未知码串',code:'abc-xyz-123'}
 ];
+
+/* 基本走势图演示数据：额外补 20 期双色球历史开奖（确定性生成，仅原型演示，非真实开奖结果） */
+(function(){
+  let p=2024148;
+  for(let i=0;i<20;i++){
+    const f=[];
+    while(f.length<6){const n=1+((i*7+f.length*11+i*f.length*3)%33);if(!f.includes(n))f.push(n)}
+    f.sort((a,b)=>a-b);
+    window.SEED.draws.push({id:'sd'+(20-i),gameCode:'ssq',period:String(p--),numbers:{front:f,back:[1+((i*5+3)%16)]},createdAt:'2026-12-01 21:30'});
+  }
+})();

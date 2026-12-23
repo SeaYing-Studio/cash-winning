@@ -4,11 +4,11 @@
 
 ## 技术栈
 
-- **前端**：Vue 3 + Vite（`web/`），**按 `../prototype/` 的 PC 原型 1:1 生成**（8 个页面、浅粉喜庆风、号码球折行/实心半透明规则一致），非简化版
+- **前端**：Vue 3 + Vite（`web/`），**按 `../prototype/` 的 PC 原型 1:1 生成**（10 个页面、浅粉喜庆风、号码球折行/实心半透明规则一致），非简化版
 - **后端**：Node.js + Express（`server/`）
-- **共享规则引擎**：`shared/engine.js`（ES 模块，前后端同源，彩种规则/匹配/解码/期号推算只维护一份）
-- **联网抓取**：`server/src/fetch/`（数据源适配 + 编排服务），从福彩/体彩官网获取彩种对应期号的正式开奖号码
-- **数据库**：本地 Oracle 11g，用户 `lotto/lotto`，6 张表（`../db/01~03`）
+- **共享规则引擎**：`shared/engine.js`（彩种规则/匹配/解码/期号推算）+ `shared/lucky.js`（走势图计算/幸运号码算法），ES 模块，前后端同源只维护一份
+- **联网抓取**：`server/src/fetch/`（官网数据源适配 + 新浪走势页适配 + 编排服务）
+- **数据库**：本地 Oracle 11g，用户 `lotto/lotto`，9 张表（`../db/01~04`，启动时幂等自愈）
 
 ## 快速开始
 
@@ -59,17 +59,19 @@ npm run dev
 ```
 app/
 ├── shared/engine.js          共享规则引擎（前后端同源）
+├── shared/lucky.js           走势图计算 + 幸运号码规则引擎（前后端同源）
 ├── server/
 │   ├── src/config.js         配置
 │   ├── src/db/oracle.js      连接池 + 隔离初始化
-│   ├── src/db/dao.js         5 张表的数据访问
+│   ├── src/db/dao.js         9 张表的数据访问（含幂等结构自愈）
 │   ├── src/db/test-connection.js  连接自测
 │   ├── src/routes/api.js     REST API
 │   ├── src/fetch/sources.js  官网数据源适配器（URL/Referer/解析/号码校验）
+│   ├── src/fetch/sina.js     新浪走势图页面适配（第三方转载，历史补齐）
 │   ├── src/fetch/service.js  抓取编排（限流/重试/入库/日志）
 │   └── src/index.js          入口
 └── web/
-    ├── src/App.vue           8 个页面
+    ├── src/App.vue           10 个页面
     ├── src/components/Balls.vue  号码球组件
     ├── src/api/index.js      API 客户端
     └── dist/                 构建产物（后端托管）
@@ -95,6 +97,13 @@ app/
 | POST     | `/api/fetch/recent`               | 批量同步最近 N 期（上限 100） |
 | POST     | `/api/fetch/check`                | 数据源连通性检测 |
 | GET      | `/api/fetch/logs?limit=`          | 抓取日志 |
+| POST     | `/api/fetch/sina`                 | 从新浪走势页补齐近 N 期历史（第三方转载） |
+| GET      | `/api/trend?game=&limit=`         | 基本走势图计算（本机开奖数据） |
+| GET      | `/api/lucky`                      | 幸运数字 / 规则 / 生成留痕汇总 |
+| POST/DELETE | `/api/lucky/numbers`           | 新增 / 删除幸运数字 |
+| POST     | `/api/lucky/rules`                | 整组保存自定义随机规则 |
+| POST     | `/api/lucky/generate`             | 按彩种+规则+幸运数字生成多组号码 |
+| GET      | `/api/lucky/gens?limit=`          | 生成留痕 |
 
 ## 联网抓取官方开奖结果
 
@@ -110,6 +119,16 @@ app/
 - **结构升级**：`../db/03_upgrade_fetch.sql`（幂等）；后端启动时 `ensureFetchSchema()` 会自动补齐，换机器无需手工执行。
 - **可靠性**：请求串行（间隔 ≥300ms）、超时 12s、失败重试 1 次、号码按彩种规则校验、官方未发布该期明确提示、本地已有数据不受失败影响。
 - **合规**：上述为官网前端内部 JSON 接口，**非开放 API**，无 SLA/版本承诺；仅限个人本机、用户手动触发的低频查询，不后台定时抓取、不批量归档。结果仅供参考，以官方公布为准。
+
+## V0.6 基本走势图与幸运号码
+
+**基本走势图**（`分析与设置 → 基本走势图`）：按彩种展示近 30/50/100 期号码分布矩阵、逐期遗漏、相邻期连线与号码统计（出现次数/平均遗漏/最大遗漏/当前遗漏）。走势由 `GET /api/trend` 基于本机 `T_DRAW` 计算，浏览器不直连第三方；「同步官方最近 N 期」复用官网抓取，「从新浪补齐近 100 期」解析新浪走势图页面内嵌的近 100 期开奖数据（`ssq/3d/dlt/p3` 映射已实测），只新增本地缺失期号、来源标 `SINA(转载)`，**官方源结果始终优先、不被第三方转载覆盖**。「在新浪打开原图」为外链对照。
+
+**我的幸运号码**（`我的彩票 → 幸运号码`）：录入 0–99 幸运数字作为候选池；默认规则为今天的日期、农历、星期（`auto`，系统 ICU 中国历自动取值）、天气、心情（`manual`），可自定义增删、启停、权重。点「随机生成」按候选池 ∩ 彩种号码范围筛选 → 规则因子 FNV 哈希种子化随机（`mulberry32`）→ 候选号码加权优先抽样 → 叠加系统随机源，一次生成 3–10 组符合彩种规则的号码；每组可「存为一张票」（`INPUT_TYPE='幸运生成'`），每次生成写 `T_LUCKY_GEN` 留痕。
+
+`db/04_upgrade_lucky.sql`（幂等）新增 `T_LUCKY` / `T_LUCKY_RULE` / `T_LUCKY_GEN`；后端启动 `ensureFetchSchema()` 自动补齐，换机器无需手工执行。
+
+**免责**：走势图与随机生成仅用于观察历史形态与娱乐性选号，**不能预测未来开奖、不提高中奖概率**，结果以官方公布为准。
 
 ## 验证
 

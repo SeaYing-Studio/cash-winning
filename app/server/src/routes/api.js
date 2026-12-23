@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { match, decodeCode, periodsForMonth, GAMES } from '../../../shared/engine.js';
+import { buildTrend, generateLucky } from '../../../shared/lucky.js';
 import * as dao from '../db/dao.js';
-import { sourceMeta, fetchPeriod, fetchRecent, checkSources, fetchLogs } from '../fetch/service.js';
+import { sourceMeta, fetchPeriod, fetchRecent, checkSources, fetchLogs, fetchSinaHistory } from '../fetch/service.js';
 
 const router = Router();
 const ok = (res, data) => res.json({ ok: true, data });
@@ -137,6 +138,51 @@ router.post('/fetch/recent', async (req, res) => {
 });
 router.get('/fetch/logs', async (req, res) => {
   try { ok(res, { logs: await fetchLogs(req.query.limit) }); } catch (e) { fail(res, e); }
+});
+router.post('/fetch/sina', async (req, res) => {
+  try { ok(res, await fetchSinaHistory(req.body?.gameCode, req.body?.count)); } catch (e) { fail(res, e); }
+});
+
+/* ---------- 基本走势图（本机开奖数据计算，不直连第三方） ---------- */
+router.get('/trend', async (req, res) => {
+  try {
+    ok(res, buildTrend({ gameCode: req.query.game || 'ssq', draws: await dao.listDraws(), limit: Number(req.query.limit) || 30 }));
+  } catch (e) { fail(res, e); }
+});
+
+/* ---------- 我的幸运号码 ---------- */
+router.get('/lucky', async (req, res) => {
+  try {
+    ok(res, {
+      numbers: await dao.listLucky(), rules: await dao.listLuckyRules(),
+      gens: await dao.listLuckyGens(Number(req.query.limit) || 10)
+    });
+  } catch (e) { fail(res, e); }
+});
+router.post('/lucky/numbers', async (req, res) => {
+  try { ok(res, { item: await dao.insertLucky(req.body?.val, req.body?.note) }); } catch (e) { fail(res, e); }
+});
+router.delete('/lucky/numbers/:id', async (req, res) => {
+  try { await dao.deleteLucky(req.params.id); ok(res, { deleted: true }); } catch (e) { fail(res, e); }
+});
+router.post('/lucky/rules', async (req, res) => {
+  try { ok(res, { rules: await dao.saveLuckyRules(req.body?.rules) }); } catch (e) { fail(res, e); }
+});
+router.post('/lucky/generate', async (req, res) => {
+  try {
+    const { gameCode, period, count } = req.body || {};
+    const [numbers, rules] = await Promise.all([dao.listLucky(), dao.listLuckyRules()]);
+    const result = generateLucky({ gameCode, period, count, luckyNumbers: numbers.map(x => x.val), rules });
+    await dao.insertLuckyGen({
+      gameCode, period, countNo: result.groups.length,
+      factors: result.factors.text, seed: result.seed,
+      groupsJson: JSON.stringify(result.groups.map(g => ({ front: g.front, back: g.back })))
+    });
+    ok(res, result);
+  } catch (e) { fail(res, e); }
+});
+router.get('/lucky/gens', async (req, res) => {
+  try { ok(res, { gens: await dao.listLuckyGens(req.query.limit) }); } catch (e) { fail(res, e); }
 });
 
 export default router;

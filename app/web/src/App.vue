@@ -7,6 +7,7 @@
 import { ref, reactive, computed, onMounted } from 'vue';
 import { api } from './api/index.js';
 import { GAMES, match, fmtNums, decodeCode, periodsInRange } from '../../shared/engine.js';
+import { WEATHER_OPTIONS, MOOD_OPTIONS, DEFAULT_RULES, autoFactors } from '../../shared/lucky.js';
 import Balls from './components/Balls.vue';
 
 const games = GAMES;
@@ -17,17 +18,19 @@ const modal = ref(null);
 
 const NAV = [
   { group: '工作台', items: [{ k: 'dashboard', t: '总览', ic: 'i-dash' }] },
-  { group: '我的彩票', items: [{ k: 'scan', t: '扫码识票', ic: 'i-scan' }, { k: 'entry', t: '号码录入', ic: 'i-in' }] },
+  { group: '我的彩票', items: [{ k: 'scan', t: '扫码识票', ic: 'i-scan' }, { k: 'entry', t: '号码录入', ic: 'i-in' }, { k: 'lucky', t: '幸运号码', ic: 'i-star' }] },
   { group: '数据与查询', items: [{ k: 'draws', t: '开奖数据', ic: 'i-grid' }, { k: 'tickets', t: '历次录入', ic: 'i-db' }, { k: 'queries', t: '查询结果', ic: 'i-search' }] },
-  { group: '分析与设置', items: [{ k: 'stats', t: '统计报表', ic: 'i-chart' }, { k: 'system', t: '设置与备份', ic: 'i-gear' }] }
+  { group: '分析与设置', items: [{ k: 'trend', t: '基本走势图', ic: 'i-trend' }, { k: 'stats', t: '统计报表', ic: 'i-chart' }, { k: 'system', t: '设置与备份', ic: 'i-gear' }] }
 ];
 const TOP_NAV = [{ k: 'dashboard', t: '工作台' }, { k: 'scan', t: '扫码识票' }, { k: 'entry', t: '号码录入' }];
-const TITLES = { dashboard: '总览', scan: '扫码识票', entry: '号码录入', draws: '开奖数据', tickets: '历次录入', queries: '查询结果', stats: '统计报表', system: '设置与备份' };
-const CRUMB = { dashboard: '工作台', scan: '我的彩票', entry: '我的彩票', draws: '数据与查询', tickets: '数据与查询', queries: '数据与查询', stats: '分析与设置', system: '分析与设置' };
+const TITLES = { dashboard: '总览', scan: '扫码识票', entry: '号码录入', lucky: '幸运号码', draws: '开奖数据', tickets: '历次录入', queries: '查询结果', trend: '基本走势图', stats: '统计报表', system: '设置与备份' };
+const CRUMB = { dashboard: '工作台', scan: '我的彩票', entry: '我的彩票', lucky: '我的彩票', draws: '数据与查询', tickets: '数据与查询', queries: '数据与查询', trend: '分析与设置', stats: '分析与设置', system: '分析与设置' };
 const PAGE_DESC = {
   dashboard: '录入我买的号码，与同期开奖号码比对，留存历次记录 —— 结果仅供参考，以官方公布为准',
   scan: '扫描票面码记录票号留痕。官方未公开编码规则，解码不出投注号码，号码仍需手动点选录入',
   entry: '点选我的号码，保存为一张票；若该期开奖数据已录入，可直接匹配',
+  lucky: '自定义录入幸运数字，配置随机规则；选彩种后一键生成多组符合该彩种规则的号码，可保存为票并留痕',
+  trend: '按彩种展示近 N 期号码分布矩阵、逐期遗漏与走势连线；数据来自本机开奖数据（官方抓取 / 新浪走势页补齐），页面不直连第三方',
   draws: '维护各彩种各期开奖号码。期号可选「系统选择」（先月份后期号，按开奖周期推算）或「手工输入」；选中本地已有期号后开奖号自动回填',
   tickets: '历次输入的号码记录，点「查询」就地展开这张票的号码与开奖号对照；中选球实心显示、未中球半透明',
   queries: '每次匹配的结果留痕，我的号码与开奖号并列展示；中选球实心、未中球半透明。同一张票多次查询保留多条',
@@ -40,11 +43,10 @@ function gameName(g) { return GAMES[g] ? GAMES[g].name : g; }
 function ptext(p) { return p && p !== 0 ? (typeof p === 'number' ? '¥' + p : '浮动') : '—'; }
 function nowStr() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); }
 function ballRange(cfg) { const out = []; for (let i = cfg.min; i <= cfg.max; i++) out.push(i); return out; }
-/** 与原型 renderBalls 一致：号码多的前区折成三行 grid */
-function ballGridStyle(cfg) {
-  const total = cfg.max - cfg.min + 1;
-  return total > 20 ? { display: 'grid', gridTemplateColumns: `repeat(${Math.ceil(total / 3)},30px)` } : { display: 'flex' };
-}
+/** 与原型 renderBalls 一致：前区号码一行铺开，按容器宽度自适应折行 */
+function ballGridStyle(cfg) { return { display: 'flex' }; }
+const pad2 = n => String(n).padStart(2, '0');
+const gameCfg = code => GAMES[code];
 function go(p) { page.value = p; }
 function openModal(title, body) { modal.value = { title, body }; }
 
@@ -352,6 +354,100 @@ const prizeBars = computed(() => {
   return bars(Object.keys(by).map(k => ({ k: gameName(k), v: by[k] })));
 });
 
+/* ---------- 基本走势图（后端 /api/trend 计算，前端只渲染） ---------- */
+const SINA_LOTTO = { ssq: 'ssq', fc3d: '3d', dlt: 'dlt', pl3: 'p3' };
+const trend = reactive({ game: 'ssq', limit: '30', data: null, notice: null, busy: false });
+const trendStatRows = [['出现次数', 'appear'], ['平均遗漏', 'avgOmit'], ['最大遗漏', 'maxOmit'], ['当前遗漏', 'curOmit']];
+const trendTitle = computed(() => trend.data ? GAMES[trend.data.gameCode].name + ' · 基本走势' : '基本走势');
+const trendSub = computed(() => {
+  if (!trend.data) return '';
+  const g = GAMES[trend.data.gameCode];
+  return `近 ${trend.data.total} 期 · ${g.front.label} ${g.front.min}–${g.front.max}` + (g.back ? ` / ${g.back.label} ${g.back.min}–${g.back.max}` : '');
+});
+async function loadTrend() {
+  try { trend.data = await api.trend(trend.game, Number(trend.limit)); }
+  catch (e) { trend.notice = { cls: '', text: '走势图数据加载失败：' + e.message }; }
+}
+function onTrendChange() { loadTrend(); }
+async function trendSync() {
+  trend.busy = true; trend.notice = { cls: '', text: `正在同步 ${GAMES[trend.game].name} 官方最近 ${trend.limit} 期开奖结果…` };
+  try {
+    const r = await api.fetchRecent(trend.game, Number(trend.limit));
+    await loadAll(); await loadTrend();
+    trend.notice = { cls: r.ok ? 'loaded' : '', text: r.message };
+  } catch (e) { trend.notice = { cls: '', text: '同步失败：' + e.message }; }
+  finally { trend.busy = false; }
+}
+async function trendSina() {
+  trend.busy = true; trend.notice = { cls: '', text: `正在从新浪走势图页面补齐 ${GAMES[trend.game].name} 近 100 期历史（第三方转载）…` };
+  try {
+    const r = await api.fetchSina(trend.game, 100);
+    await loadAll(); await loadTrend();
+    trend.notice = { cls: r.ok ? 'loaded' : '', text: r.message };
+  } catch (e) { trend.notice = { cls: '', text: '补齐失败：' + e.message }; }
+  finally { trend.busy = false; }
+}
+function trendOpen() {
+  window.open('https://lotto.sina.cn/viewlt/trend?lottoType=' + SINA_LOTTO[trend.game] + '&actionType=chzs&type=50', '_blank', 'noopener');
+}
+
+/* ---------- 我的幸运号码 ---------- */
+const factorsToday = autoFactors();
+const lucky = reactive({ numbers: [], rules: [], gens: [], draft: [], result: null, game: 'ssq', period: '', count: '5', input: '', note: '', busy: false });
+const cloneRules = r => JSON.parse(JSON.stringify(r));
+async function loadLucky() {
+  try {
+    const d = await api.lucky();
+    lucky.numbers = d.numbers; lucky.rules = d.rules; lucky.gens = d.gens; lucky.draft = cloneRules(d.rules);
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+async function refreshLuckyNumbers() {
+  const d = await api.lucky(); lucky.numbers = d.numbers; lucky.gens = d.gens;
+}
+function pickLuckyDigit(n) { lucky.input = String(n); }
+async function addLucky() {
+  const vals = String(lucky.input).trim().split(/[\s,，、]+/).filter(Boolean).map(Number);
+  if (!vals.length || vals.some(v => !Number.isInteger(v) || v < 0 || v > 99)) {
+    openModal('提示', '<p>请输入 0–99 的整数，多个数字可用逗号或空格分隔。</p>'); return;
+  }
+  try {
+    const exists = new Set(lucky.numbers.map(x => x.val)); let added = 0;
+    for (const v of vals) { if (exists.has(v)) continue; await api.addLuckyNumber(v, lucky.note || null); exists.add(v); added++; }
+    lucky.input = ''; await refreshLuckyNumbers();
+    openModal('已保存', `<p>新增 ${added} 个幸运数字${added < vals.length ? `（${vals.length - added} 个已存在，跳过）` : ''}。</p>`);
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+async function delLucky(id) {
+  try { await api.delLuckyNumber(id); await refreshLuckyNumbers(); } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+function addLuckyRule() { lucky.draft.push({ key: 'custom' + Date.now().toString(36), name: '自定义规则', type: 'manual', value: '1', weight: 1, enabled: true }); }
+async function saveLuckyRules() {
+  try { const r = await api.saveLuckyRules(lucky.draft); lucky.rules = r.rules; lucky.draft = cloneRules(r.rules); openModal('已保存', '<p>随机规则已保存，下次生成即按新规则参与。</p>'); }
+  catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+async function resetLuckyRules() {
+  try { const r = await api.saveLuckyRules(DEFAULT_RULES); lucky.rules = r.rules; lucky.draft = cloneRules(r.rules); openModal('已恢复', '<p>已恢复默认规则（今天的日期 / 农历 / 星期 / 天气 / 心情）。</p>'); }
+  catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+function autoVal(key) { return { date: factorsToday.date, lunar: factorsToday.lunar, weekday: factorsToday.weekday }[key] ?? '—'; }
+function onLuckyGameChange() { lucky.result = null; }
+async function doLuckyGenerate() {
+  lucky.busy = true;
+  try {
+    lucky.result = await api.generateLucky({ gameCode: lucky.game, period: String(lucky.period).trim(), count: Number(lucky.count) });
+    const d = await api.lucky(); lucky.gens = d.gens;
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+  finally { lucky.busy = false; }
+}
+async function saveLuckyAsTicket(g) {
+  const p = String(lucky.period).trim();
+  if (!p) { openModal('提示', '<p>请先填写期号，再保存为一张票。</p>'); return; }
+  try {
+    await api.addTicket({ gameCode: lucky.result.gameCode, period: p, numbers: { front: [...g.front], back: [...g.back] }, amount: '2', inputType: '幸运生成' });
+    await loadAll(); openModal('已保存', `<p>第 ${g.no} 组号码已保存到「历次录入」。</p>`);
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+
 /* ---------- 设置与备份 ---------- */
 function exportData() {
   const payload = { exportedAt: new Date().toISOString(), source: 'cash-winning', tickets: DB.tickets, draws: DB.draws, queries: DB.queries, scans: DB.scans };
@@ -377,7 +473,11 @@ async function clearAll() {
   catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 
-onMounted(async () => { await loadAll(); await loadFetchMeta(); });
+onMounted(async () => {
+  await loadAll(); await loadFetchMeta(); await loadTrend(); await loadLucky();
+  const h = (location.hash || '').replace(/^#/, '');
+  if (TITLES[h]) page.value = h;   // 支持 #trend / #lucky 直达页，便于核对设计稿
+});
 </script>
 
 <template>
@@ -393,6 +493,8 @@ onMounted(async () => { await loadAll(); await loadFetchMeta(); });
   <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="3.6" rx="5.5" ry="2"/><path d="M2.5 3.6v8.8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V3.6M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></symbol>
   <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"/></symbol>
   <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v4M8 4.9v.1"/></symbol>
+  <symbol id="i-star" viewBox="0 0 16 16"><path d="M8 1.8 9.9 5.8 14.2 6.2 11 9.1 12 13.4 8 11.3 4 13.4 5 9.1 1.8 6.2 6.1 5.8Z"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 16 16"><path d="M2 12.2 6 8.2 9 10.2 14 4.2M11 4.2h3v3"/></symbol>
 </svg>
 
 <div class="app">
@@ -538,6 +640,81 @@ onMounted(async () => { await loadAll(); await loadFetchMeta(); });
       </div>
     </section>
 
+    <!-- 幸运号码 -->
+    <section class="page" :class="{active: page==='lucky'}">
+      <div class="page-head"><div><div class="crumb">我的彩票 / <b>幸运号码</b></div><div class="page-title">幸运号码</div><div class="page-desc">{{ PAGE_DESC.lucky }}</div></div></div>
+      <div class="grid g21">
+        <div class="card">
+          <div class="card-h"><div class="card-t">我的幸运数字</div><div class="card-sub">{{ lucky.numbers.length }} 个数字</div></div>
+          <label class="fl">点选数字（0–9，点击填入输入框）</label>
+          <div class="balls"><div v-for="i in 10" :key="i" class="ball digit" @click="pickLuckyDigit(i-1)">{{ i-1 }}</div></div>
+          <div class="form-row" style="margin-top:10px">
+            <input class="inp" v-model="lucky.input" placeholder="自定义输入数字，如 12 或 3,8,23" style="flex:1;min-width:170px" @keydown.enter="addLucky">
+            <input class="inp" v-model="lucky.note" placeholder="备注（可选）" style="width:130px">
+            <button class="btn btn-p" @click="addLucky">保存数字</button>
+          </div>
+          <div class="hint">已保存的数字即为「候选池」：生成时先按彩种号码范围筛出符合条件的数字，加权优先抽出，不足部分从全范围补齐。</div>
+          <div class="lucky-list">
+            <span v-for="x in lucky.numbers" :key="x.id" class="lucky-chip"><b>{{ x.val }}</b><small v-if="x.note">{{ x.note }}</small><span class="lk-x" @click="delLucky(x.id)">×</span></span>
+            <span v-if="!lucky.numbers.length" class="meta">暂无幸运数字，点选或输入后保存。</span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><div class="card-t">随机规则</div><button class="btn btn-sm" @click="addLuckyRule">+ 自定义规则</button></div>
+          <div v-for="(r,i) in lucky.draft" :key="i" class="rule-row" :class="{off:!r.enabled}">
+            <input type="checkbox" v-model="r.enabled" title="启用/停用">
+            <span class="rn">{{ r.name }}</span><span class="rt">{{ r.type }}</span>
+            <span v-if="r.type==='auto'" class="rt">自动 {{ autoVal(r.key) }}</span>
+            <select v-else-if="r.key==='weather'" class="inp rv" v-model="r.value"><option v-for="o in WEATHER_OPTIONS" :key="o.v" :value="String(o.v)">{{ o.label }}</option></select>
+            <select v-else-if="r.key==='mood'" class="inp rv" v-model="r.value"><option v-for="o in MOOD_OPTIONS" :key="o.v" :value="String(o.v)">{{ o.label }}</option></select>
+            <input v-else class="inp rv" v-model="r.value" placeholder="数值">
+            <input class="inp rw" type="number" min="0" max="5" step="0.5" title="权重 0–5" v-model.number="r.weight">
+            <span class="rk" title="删除" @click="lucky.draft.splice(i,1)">×</span>
+          </div>
+          <div v-if="!lucky.draft.length" class="meta">暂无规则，点「+ 自定义规则」添加。</div>
+          <div class="form-row" style="margin-top:10px">
+            <button class="btn" @click="saveLuckyRules">保存规则</button>
+            <button class="btn" @click="resetLuckyRules">恢复默认</button>
+          </div>
+          <div class="hint">auto = 系统自动取值（今天的日期、农历、星期）；manual = 操作者选择/填写（天气、心情或自定义项）。权重 0–5，停用则不参与。规则数值与幸运数字共同决定种子化随机序列，再叠加系统随机算法。</div>
+          <div class="alert a-info" style="margin-top:10px"><b>今日自动因子</b>　{{ factorsToday.dateLabel }}（日 {{ factorsToday.date }}） · {{ factorsToday.lunarLabel }}（{{ factorsToday.lunar }}） · {{ factorsToday.weekdayLabel }}（{{ factorsToday.weekday }}）
+            <div class="meta">自动因子与手动规则值共同决定本次随机种子；点「保存规则」后生效。</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">随机生成</div><div class="card-sub">娱乐性选号辅助，不提高中奖概率</div></div>
+        <div class="form-row">
+          <span class="meta">彩种</span><select class="inp" v-model="lucky.game" @change="onLuckyGameChange"><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select>
+          <span class="meta">期号</span><input class="inp" v-model="lucky.period" placeholder="如 2026148" style="width:130px">
+          <span class="meta">生成组数</span><select class="inp" v-model="lucky.count"><option value="3">3</option><option value="5">5</option><option value="8">8</option><option value="10">10</option></select>
+          <button class="btn btn-p" :disabled="lucky.busy" @click="doLuckyGenerate">随机生成</button>
+        </div>
+        <div class="hint">选好彩种 → 点「随机生成」：先用幸运数字筛出本彩种范围内的候选池，再叠加本次规则因子与系统随机算法，一次生成多组号码。每组可直接「存为一张票」。</div>
+        <div v-if="lucky.result">
+          <div class="gen-factors"><b>本次随机因子</b>　{{ lucky.result.factors.text }}
+            <div class="meta">候选池（幸运数字 ∩ {{ games[lucky.result.gameCode].front.label }}范围）：{{ lucky.result.pool.front.length ? lucky.result.pool.front.join(', ') : '无' }}<span v-if="games[lucky.result.gameCode].back"> ｜ {{ games[lucky.result.gameCode].back.label }}：{{ lucky.result.pool.back.length ? lucky.result.pool.back.join(', ') : '无' }}</span> · 随机种子 {{ lucky.result.seed }} · {{ lucky.result.note }}</div>
+          </div>
+          <div class="gen-grid">
+            <div v-for="g in lucky.result.groups" :key="g.no" class="gen-card">
+              <div class="gh"><span>第 {{ g.no }} 组</span><button class="btn btn-sm" @click="saveLuckyAsTicket(g)">存为一张票</button></div>
+              <Balls :game-code="lucky.result.gameCode" :front="g.front" :back="g.back"/>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">生成留痕</div><div class="card-sub">{{ lucky.gens.length }} 次</div></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>彩种</th><th>期号</th><th>组数</th><th>规则因子</th><th>生成时间</th></tr></thead>
+          <tbody>
+            <tr v-for="x in lucky.gens" :key="x.id"><td>{{ gameName(x.gameCode) }}</td><td>{{ x.period || '—' }}</td><td>{{ x.countNo }} 组</td><td class="meta">{{ x.factors }}</td><td class="meta">{{ x.createdAt }}</td></tr>
+            <tr v-if="!lucky.gens.length"><td colspan="5" class="meta">暂无生成记录</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="alert a-warn">随机生成仅为娱乐性选号辅助，<b>不提高中奖概率</b>，不构成任何预测或投注建议。彩票开奖为独立随机事件，最终结果以官方公布为准。</div>
+    </section>
+
     <!-- 开奖数据 -->
     <section class="page" :class="{active: page==='draws'}">
       <div class="page-head"><div><div class="crumb">数据与查询 / <b>开奖数据</b></div><div class="page-title">开奖数据</div><div class="page-desc">{{ PAGE_DESC.draws }}</div></div></div>
@@ -575,7 +752,7 @@ onMounted(async () => { await loadAll(); await loadFetchMeta(); });
         <div v-else style="margin-top:10px"><label class="fl">期号（自定义输入）</label><input class="inp" v-model="drawForm.period" placeholder="如 2024150" @input="onDrawPeriodInput"></div>
         <div class="draw-hint" :class="drawHint.cls">{{ drawHint.text }}</div>
         <div style="margin-top:12px"><label class="fl">{{ drawCfgFront.label }}</label>
-          <div class="balls" :style="ballGridStyle(drawCfgFront)"><div v-for="n in ballRange(drawCfgFront)" :key="n" class="ball" :class="[drawCfgFront.cls, drawForm.front.includes(n)?'sel':'']" @click="selDrawFront(n)">{{ n }}</div></div>
+          <div class="balls wide" :style="ballGridStyle(drawCfgFront)"><div v-for="n in ballRange(drawCfgFront)" :key="n" class="ball" :class="[drawCfgFront.cls, drawForm.front.includes(n)?'sel':'']" @click="selDrawFront(n)">{{ n }}</div></div>
         </div>
         <div v-if="drawCfgBack" style="margin-top:8px"><label class="fl">{{ drawCfgBack.label }}</label>
           <div class="balls" :style="ballGridStyle(drawCfgBack)"><div v-for="n in ballRange(drawCfgBack)" :key="n" class="ball" :class="[drawCfgBack.cls, drawForm.back.includes(n)?'sel':'']" @click="selDrawBack(n)">{{ n }}</div></div>
@@ -637,6 +814,56 @@ onMounted(async () => { await loadAll(); await loadFetchMeta(); });
           </tbody>
         </table></div>
       </div>
+    </section>
+
+    <!-- 基本走势图 -->
+    <section class="page" :class="{active: page==='trend'}">
+      <div class="page-head"><div><div class="crumb">分析与设置 / <b>基本走势图</b></div><div class="page-title">基本走势图</div><div class="page-desc">{{ PAGE_DESC.trend }}</div></div></div>
+      <div class="fetchbar">
+        <div class="fetchbar-t">走势图数据与补齐 <span class="meta">由本机后端抓取，页面不直连第三方</span></div>
+        <div class="form-row">
+          <span class="meta">彩种</span><select class="inp" v-model="trend.game" @change="onTrendChange"><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select>
+          <span class="meta">显示期数</span><select class="inp" v-model="trend.limit" @change="onTrendChange"><option value="30">30</option><option value="50">50</option><option value="100">100</option></select>
+          <button class="btn btn-p" :disabled="trend.busy" @click="trendSync">同步官方最近 N 期</button>
+          <button class="btn" :disabled="trend.busy" @click="trendSina">从新浪补齐近 100 期</button>
+          <button class="btn" @click="trendOpen">在新浪打开原图 ↗</button>
+        </div>
+        <div class="hint">走势图完全基于本机 T_DRAW 计算：号码分布矩阵中实心球为该期开出的号码，灰色数字为「当前遗漏」（连续未开期数），竖线表示与相邻期连号；底部给出出现次数、平均遗漏、最大遗漏、当前遗漏。补齐数据由用户手动触发，写入本机 Oracle 并标注来源，<b>官方源结果始终优先，不被第三方转载覆盖</b>。</div>
+        <div v-if="trend.notice" class="draw-hint" :class="trend.notice.cls">{{ trend.notice.text }}</div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">{{ trendTitle }}</div><div class="card-sub">{{ trendSub }}</div></div>
+        <div v-if="trend.data" class="trend-wrap"><table class="trend">
+          <thead>
+            <tr><th rowspan="2">期号</th><th rowspan="2">开奖号码</th>
+              <th class="area-f" :colspan="trend.data.colsF.length">{{ games[trend.data.gameCode].front.label }}分布（{{ games[trend.data.gameCode].front.min }}–{{ games[trend.data.gameCode].front.max }}）</th>
+              <th v-if="trend.data.colsB.length" class="area-b" :colspan="trend.data.colsB.length">{{ games[trend.data.gameCode].back.label }}分布（{{ games[trend.data.gameCode].back.min }}–{{ games[trend.data.gameCode].back.max }}）</th>
+              <th colspan="2">形态</th></tr>
+            <tr><th v-for="n in trend.data.colsF" :key="'tf'+n">{{ pad2(n) }}</th><th v-for="n in trend.data.colsB" :key="'tb'+n">{{ pad2(n) }}</th><th>和值</th><th>奇:偶</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in trend.data.rows" :key="r.period">
+              <td class="period">{{ r.period }}</td>
+              <td class="nums">{{ fmtNums(r.front) }}<span v-if="r.back.length"> / {{ fmtNums(r.back) }}</span></td>
+              <td v-for="c in r.fCells" :key="'cf'+r.period+c.n" :class="{'tb-cont':c.cont}"><span v-if="c.hit" class="tb-ball" :class="games[trend.data.gameCode].front.cls">{{ pad2(c.n) }}</span><span v-else class="tb-omit">{{ c.omit }}</span></td>
+              <td v-for="(c,i) in r.bCells" :key="'cb'+r.period+c.n" :class="[{'tb-cont':c.cont},{sep:i===0}]"><span v-if="c.hit" class="tb-ball" :class="games[trend.data.gameCode].back.cls">{{ pad2(c.n) }}</span><span v-else class="tb-omit">{{ c.omit }}</span></td>
+              <td>{{ r.sum }}</td><td>{{ r.odd }}:{{ r.front.length-r.odd }}</td>
+            </tr>
+            <tr v-if="!trend.data.rows.length"><td :colspan="4+trend.data.colsF.length+trend.data.colsB.length" class="meta">该彩种暂无开奖数据。点击上方「同步官方最近 N 期」或「从新浪补齐」后即可查看走势。</td></tr>
+          </tbody>
+        </table></div>
+        <div class="hint"><b>实心球</b> = 该期开出　<b>灰色数字</b> = 当前遗漏（连续未开出期数）　<b>竖线</b> = 与下方相邻期同一号码连号　<b>和值 / 奇数</b> = 前区号码形态。表格可横向滚动。</div>
+      </div>
+      <div class="card" v-if="trend.data">
+        <div class="card-h"><div class="card-t">号码统计</div><div class="card-sub">出现次数 / 平均遗漏 / 最大遗漏 / 当前遗漏</div></div>
+        <div class="trend-wrap"><table class="trend stat-tbl">
+          <thead><tr><th>统计项</th><th v-for="n in trend.data.colsF" :key="'sf'+n">{{ pad2(n) }}</th><th v-for="n in trend.data.colsB" :key="'sb'+n">{{ pad2(n) }}</th></tr></thead>
+          <tbody>
+            <tr v-for="row in trendStatRows" :key="row[0]"><td class="stat-lb">{{ row[0] }}</td><td v-for="s in trend.data.statF" :key="'a'+row[0]+s.n">{{ s[row[1]] }}</td><td v-for="s in trend.data.statB" :key="'b'+row[0]+s.n">{{ s[row[1]] }}</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="alert a-warn">走势图仅用于观察历史号码形态，<b>不能预测未来开奖结果</b>。新浪走势图页面为第三方转载，非官方数据源，仅用于补齐历史期数；正式开奖结果以中国福彩网 / 中国体彩网公布为准。</div>
     </section>
 
     <!-- 统计 -->

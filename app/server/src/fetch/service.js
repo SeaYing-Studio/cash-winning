@@ -8,6 +8,7 @@ import {
   SOURCES, GAME_SOURCE, PERIOD_HINT, validateNumbers,
   fetchByPeriod, fetchRecent as fetchRecentRemote, checkSource
 } from './sources.js';
+import { fetchSinaHistory as fetchSinaRemote, SINA_TREND, sinaTrendUrl } from './sina.js';
 
 const MIN_GAP_MS = 300;      // 串行最小间隔，避免对官网造成压力
 const TIMEOUT_HINT = '（官网接口超时或网络不可达，请检查网络后重试）';
@@ -44,6 +45,7 @@ export function sourceMeta() {
     })),
     gameSource: GAME_SOURCE,
     periodHint: PERIOD_HINT,
+    sinaTrend: Object.fromEntries(Object.keys(SINA_TREND).map(k => [k, sinaTrendUrl(k)])),
     compliance: '官网前端内部 JSON 接口，非开放 API，无 SLA/版本承诺；仅限个人本机、用户手动触发的低频查询，禁止后台定时抓取与批量归档。结果仅供参考，以官方公布为准。'
   };
 }
@@ -122,3 +124,33 @@ export async function checkSources() {
 }
 
 export async function fetchLogs(limit) { return dao.listFetchLogs(limit); }
+
+/**
+ * 从新浪彩票「基本走势图」页面补齐近 N 期历史（第三方转载，非官方源）
+ * 只新增本地缺失的期号：已存在的记录（含手工录入）一律不覆盖，官方源结果始终优先。
+ */
+export async function fetchSinaHistory(gameCode, count) {
+  const t0 = Date.now();
+  if (!SINA_TREND[gameCode]) return { ok: false, message: '该彩种未配置新浪走势图页面' };
+  const n = Math.max(1, Math.min(100, Number(count) || 50));
+  try {
+    const list = await withRetry(() => fetchSinaRemote(gameCode, n));
+    const items = [], skipped = [], exists = [];
+    for (const d of list) {
+      if (await dao.getDraw(gameCode, d.period)) { exists.push(d.period); continue; }
+      const v = validateNumbers(gameCode, d.numbers);
+      if (!v.ok) { skipped.push(`${d.period}: ${v.reason}`); continue; }
+      items.push(await dao.upsertFetchedDraw(d));
+    }
+    const elapsedMs = Date.now() - t0;
+    const msg = `已从新浪走势图页面补齐 ${items.length} 期历史开奖数据（第三方转载，仅供走势观察）` +
+      (exists.length ? `，本地已有 ${exists.length} 期跳过` : '') +
+      (skipped.length ? `，${skipped.length} 条号码校验未通过` : '');
+    await log({ gameCode, source: 'SINA', action: 'sina', status: items.length ? 'success' : 'empty', message: msg, countNo: items.length, elapsedMs });
+    return { ok: true, message: msg, saved: items.length, exists, skipped, periods: items.map(x => x.period), items };
+  } catch (e) {
+    const msg = '新浪走势图页面补齐失败：' + e.message + ' ' + TIMEOUT_HINT;
+    await log({ gameCode, source: 'SINA', action: 'sina', status: 'failed', message: msg, elapsedMs: Date.now() - t0 });
+    return { ok: false, message: msg };
+  }
+}

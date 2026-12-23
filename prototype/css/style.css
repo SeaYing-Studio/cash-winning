@@ -225,3 +225,58 @@ label.fl{font-size:12.5px;color:var(--text2);display:block;margin-bottom:5px}
 .src-card{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:8px;background:#FFFAFB}
 .src-card b{font-size:12.5px}
 .src-card .meta{margin-top:3px;line-height:1.5}
+
+/* ---- V0.6 基本走势图 ---- */
+.trend-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:var(--r-sm);background:#fff}
+table.trend{border-collapse:collapse;width:auto;min-width:100%;font-size:10px;font-variant-numeric:tabular-nums}
+table.trend th,table.trend td{border:1px solid var(--line);padding:2px 3px;text-align:center;white-space:nowrap;height:22px;min-width:22px;color:var(--text2)}
+table.trend th{background:#FDF0F3;color:var(--text2);font-weight:600;font-size:10px}
+table.trend th.area-f{background:#FDECEA;color:#B32A21}
+table.trend th.area-b{background:#E9F1FC;color:#1B5EA8}
+table.trend td.period{font-family:Consolas,monospace;font-size:10px;background:#FFFAFB;position:sticky;left:0;z-index:1}
+table.trend td.nums{font-family:Consolas,monospace;font-size:9.5px;color:var(--muted);min-width:112px;text-align:left;padding-left:5px;position:sticky;left:62px;z-index:1;background:#FFFAFB}
+table.trend td.sep{border-left:2px solid #E3BFC9}
+.tb-ball{display:inline-flex;width:18px;height:18px;border-radius:50%;align-items:center;justify-content:center;color:#fff;font-size:9.5px;font-weight:600;line-height:1}
+.tb-ball.red{background:var(--ball-red)}
+.tb-ball.blue{background:var(--ball-blue)}
+.tb-ball.digit{background:var(--ball-digit);border-radius:3px}
+.tb-omit{color:#C3A8B1;font-size:9.5px}
+.tb-cont{position:relative}
+.tb-cont::after{content:"";position:absolute;left:50%;bottom:-5px;width:1px;height:8px;background:#E58AA3;transform:translateX(-50%);z-index:2}
+table.trend tr:nth-child(even) td{background:#FFFCFD}
+table.trend td.stat-lb{background:#FDF0F3;font-weight:600;color:var(--text2)}
+.stat-tbl td{font-size:10px}
+
+/* ---- V0.6 幸运号码 ---- */
+.lucky-list{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;min-height:26px}
+.lucky-chip{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--border);border-radius:14px;background:#FFF6F8;font-size:12px}
+.lucky-chip b{color:var(--primary);font-size:13px;font-variant-numeric:tabular-nums}
+.lucky-chip .lk-x{cursor:pointer;color:var(--faint);font-size:13px;line-height:1}
+.lucky-chip .lk-x:hover{color:var(--bad)}
+.lucky-chip small{color:var(--muted);font-size:10px}
+.rule-row{display:flex;align-items:center;gap:6px;padding:7px 8px;border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:6px;background:#FFFAFB;flex-wrap:wrap}
+.rule-row .rn{font-size:12px;color:var(--text2);min-width:84px;font-weight:500}
+.rule-row .rt{font-size:10px;color:var(--faint);background:#F7EFF2;padding:1px 5px;border-radius:2px}
+.rule-row .inp{padding:3px 6px;font-size:11.5px}
+.rule-row .rw{width:52px}
+.rule-row .rv{width:100px}
+.rule-row.off{opacity:.5}
+.rule-row .rk{cursor:pointer;color:var(--faint);font-size:15px;line-height:1}
+.rule-row .rk:hover{color:var(--bad)}
+.gen-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:10px;margin-top:12px}
+.gen-card{border:1px solid var(--border);border-radius:var(--r-sm);padding:10px 12px;background:#FFFAFB}
+.gen-card .gh{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:11.5px;color:var(--muted)}
+.gen-card .balls{margin:0}
+.gen-card .ball{width:24px;height:24px;font-size:10.5px}
+.gen-card .ball.digit{border-radius:4px;width:26px;height:26px}
+.gen-factors{font-size:11px;color:var(--text2);background:#FFF1F4;border:1px solid #F5C9D5;padding:8px 10px;border-radius:var(--r-sm);margin-top:10px;line-height:1.7}
+
+/* 开奖数据页前区：单行铺满，窗口变窄时自适应折行 */
+.balls.wide{gap:5px}
+.balls.wide .ball{width:28px;height:28px;font-size:12px}
+.balls.wide .ball.digit{border-radius:5px}
+/* 随机规则行：窄卡片内保持单行 */
+.rule-row{gap:5px;padding:6px 8px}
+.rule-row .rn{min-width:70px;font-size:11.5px}
+.rule-row .rv{width:84px}
+.rule-row .rw{width:44px}

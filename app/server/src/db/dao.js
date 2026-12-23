@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { query, execute } from './oracle.js';
+import { DEFAULT_RULES } from '../../../shared/lucky.js';
 
 const lower = row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k.toLowerCase(), v]));
 const rows = rs => rs.map(lower);
@@ -184,6 +185,9 @@ export async function clearAll() {
   await execute('DELETE FROM T_TICKET');
   await execute('DELETE FROM T_DRAW');
   await execute('DELETE FROM T_FETCH_LOG');
+  await execute('DELETE FROM T_LUCKY_GEN');
+  await execute('DELETE FROM T_LUCKY');
+  await execute('DELETE FROM T_LUCKY_RULE');
 }
 
 export async function importData(data) {
@@ -197,9 +201,12 @@ export async function importData(data) {
   for (const d of data.draws || []) await upsertDraw({ ...d, id: d.id || uid() });
   for (const q of data.queries || []) await insertQuery({ ...q, id: q.id || uid() });
   for (const s of data.scans || []) await insertScan({ ...s, id: s.id || uid() });
+  for (const l of data.lucky || []) await insertLucky(l.val, l.note, l.id);
+  if (Array.isArray(data.luckyRules) && data.luckyRules.length) await saveLuckyRules(data.luckyRules);
   return {
     tickets: (data.tickets || []).length, draws: (data.draws || []).length,
-    queries: (data.queries || []).length, scans: (data.scans || []).length
+    queries: (data.queries || []).length, scans: (data.scans || []).length,
+    lucky: (data.lucky || []).length
   };
 }
 
@@ -222,6 +229,31 @@ export async function ensureFetchSchema() {
       SOURCE VARCHAR2(40), ACTION VARCHAR2(30), STATUS VARCHAR2(20), MESSAGE VARCHAR2(500),
       COUNT_NO NUMBER(6), ELAPSED_MS NUMBER(10), CREATED_AT DATE DEFAULT SYSDATE NOT NULL)`);
     await execute('CREATE INDEX IDX_FETCH_LOG_TIME ON T_FETCH_LOG(CREATED_AT DESC)');
+  }
+  await ensureLuckySchema();
+}
+
+/** 幂等：基本走势图 / 幸运号码所需三张表，换机器直接启动即可自愈 */
+export async function ensureLuckySchema() {
+  const tabs = rows(await query('SELECT TABLE_NAME FROM USER_TABLES'));
+  const has = n => tabs.some(t => String(t.table_name || t.TABLE_NAME).toUpperCase() === n);
+  if (!has('T_LUCKY')) {
+    await execute(`CREATE TABLE T_LUCKY (
+      ID VARCHAR2(32) PRIMARY KEY, VAL NUMBER(4) NOT NULL, NOTE VARCHAR2(200), CREATED_AT DATE DEFAULT SYSDATE NOT NULL)`);
+    await execute('CREATE INDEX IDX_LUCKY_VAL ON T_LUCKY(VAL)');
+  }
+  if (!has('T_LUCKY_RULE')) {
+    await execute(`CREATE TABLE T_LUCKY_RULE (
+      ID VARCHAR2(32) PRIMARY KEY, RULE_KEY VARCHAR2(30) NOT NULL, NAME VARCHAR2(60) NOT NULL,
+      RULE_TYPE VARCHAR2(10) NOT NULL, RULE_VALUE VARCHAR2(60), WEIGHT NUMBER(4,1) DEFAULT 1,
+      ENABLED NUMBER(1) DEFAULT 1, SORT_NO NUMBER(4), CREATED_AT DATE DEFAULT SYSDATE)`);
+  }
+  if (!has('T_LUCKY_GEN')) {
+    await execute(`CREATE TABLE T_LUCKY_GEN (
+      ID VARCHAR2(32) PRIMARY KEY, GAME_CODE VARCHAR2(20) NOT NULL, PERIOD VARCHAR2(20),
+      COUNT_NO NUMBER(4), FACTORS VARCHAR2(500), GROUPS_JSON VARCHAR2(2000),
+      SEED NUMBER(12), CREATED_AT DATE DEFAULT SYSDATE NOT NULL)`);
+    await execute('CREATE INDEX IDX_LUCKY_GEN_TIME ON T_LUCKY_GEN(CREATED_AT DESC)');
   }
 }
 
@@ -248,5 +280,74 @@ export async function listFetchLogs(limit = 50) {
     id: r.id, gameCode: r.game_code, period: r.period, source: r.source,
     action: r.action, status: r.status, message: r.message,
     countNo: r.count_no, elapsedMs: r.elapsed_ms, createdAt: toISO(r.created_at)
+  }));
+}
+
+/* ---------- T_LUCKY / T_LUCKY_RULE / T_LUCKY_GEN 幸运号码 ---------- */
+export async function listLucky() {
+  const rs = rows(await query('SELECT * FROM T_LUCKY ORDER BY VAL, CREATED_AT'));
+  return rs.map(r => ({ id: r.id, val: Number(r.val), note: r.note, createdAt: toISO(r.created_at) }));
+}
+export async function insertLucky(val, note = null, id = null) {
+  const num = Number(val);
+  if (!Number.isInteger(num) || num < 0 || num > 99) throw new Error('幸运数字应为 0–99 的整数');
+  const key = id || randomUUID().replace(/-/g, '');
+  await execute('INSERT INTO T_LUCKY (ID,VAL,NOTE,CREATED_AT) VALUES (:id,:val,:note,SYSDATE)',
+    { id: key, val: num, note: note || null });
+  return { id: key, val: num, note: note || null };
+}
+export async function deleteLucky(id) { await execute('DELETE FROM T_LUCKY WHERE ID=:id', { id }); }
+
+/** 规则表为空时返回内置默认规则（首次使用无需预置数据） */
+export async function listLuckyRules() {
+  const rs = rows(await query('SELECT * FROM T_LUCKY_RULE ORDER BY SORT_NO, CREATED_AT'));
+  if (!rs.length) return DEFAULT_RULES.map((r, i) => ({ ...r, id: 'builtin-' + i, sortNo: i }));
+  return rs.map(r => ({
+    id: r.id, key: r.rule_key, name: r.name, type: r.rule_type,
+    value: r.rule_value == null ? '' : String(r.rule_value),
+    weight: Number(r.weight), enabled: Number(r.enabled) === 1, sortNo: r.sort_no
+  }));
+}
+/** 整组覆盖保存（前端可自定义增删、启停、权重） */
+export async function saveLuckyRules(rules) {
+  if (!Array.isArray(rules)) throw new Error('规则应为数组');
+  const list = rules.slice(0, 30).map((r, i) => ({
+    id: randomUUID().replace(/-/g, ''),
+    key: String(r.key || 'custom' + i).slice(0, 30),
+    name: String(r.name || '自定义规则').slice(0, 60),
+    type: r.type === 'auto' ? 'auto' : 'manual',
+    value: String(r.value == null ? '' : r.value).slice(0, 60),
+    weight: Math.max(0, Math.min(5, Number(r.weight) || 0)),
+    enabled: r.enabled === false ? 0 : 1,
+    sortNo: i
+  }));
+  await execute('DELETE FROM T_LUCKY_RULE');
+  for (const r of list) {
+    await execute(
+      `INSERT INTO T_LUCKY_RULE (ID,RULE_KEY,NAME,RULE_TYPE,RULE_VALUE,WEIGHT,ENABLED,SORT_NO,CREATED_AT)
+       VALUES (:id,:key,:name,:type,:value,:weight,:enabled,:sortNo,SYSDATE)`, r
+    );
+  }
+  return listLuckyRules();
+}
+
+export async function insertLuckyGen(g) {
+  const id = g.id || randomUUID().replace(/-/g, '');
+  await execute(
+    `INSERT INTO T_LUCKY_GEN (ID,GAME_CODE,PERIOD,COUNT_NO,FACTORS,GROUPS_JSON,SEED,CREATED_AT)
+     VALUES (:id,:gameCode,:period,:countNo,:factors,:groupsJson,:seed,SYSDATE)`,
+    {
+      id, gameCode: g.gameCode, period: g.period || null, countNo: g.countNo || 0,
+      factors: String(g.factors || '').slice(0, 480), groupsJson: String(g.groupsJson || '').slice(0, 1900), seed: g.seed || 0
+    }
+  );
+  return id;
+}
+export async function listLuckyGens(limit = 20) {
+  const n = Math.max(1, Math.min(100, Number(limit) || 20));
+  const rs = rows(await query('SELECT * FROM (SELECT * FROM T_LUCKY_GEN ORDER BY CREATED_AT DESC, ID DESC) WHERE ROWNUM <= :n', { n }));
+  return rs.map(r => ({
+    id: r.id, gameCode: r.game_code, period: r.period, countNo: r.count_no,
+    factors: r.factors, groupsJson: r.groups_json, seed: r.seed, createdAt: toISO(r.created_at)
   }));
 }
