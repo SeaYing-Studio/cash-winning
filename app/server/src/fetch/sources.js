@@ -10,12 +10,20 @@
  * 实测日期：2026-12-23（本机实测 200 + 字段结构见下）
  *  - 福彩 findDrawNotice：必须带 Referer: https://www.cwl.gov.cn/
  *    name=ssq / name=3d；issueStart=issueEnd=期号 可精确查单期；issueCount=N 可拉近 N 期
- *    返回 result[].code / date("2026-12-17(四)") / red("04,09,...") / blue / prizegrades
+ *    返回 result[].code / date("2026-12-17(四)") / week / red / blue / prizegrades
+ *    （中奖通报实测字段：date+week 开奖日期、sales 销售额、poolmoney 奖池、
+ *      content 一等奖中奖地分布、prizegrades[].{type,typenum 中奖注数,typemoney 单注奖金}、
+ *      detailsLink 开奖公告详情、prizeSpecialInfo/compLimitInfo 特别说明）
  *  - 体彩 getHistoryPageListV1.qry：必须带 Referer: https://www.sporttery.cn/
  *    gameNo=85 大乐透 / gameNo=35 排列3；pageSize=N 可拉近 N 期（实测 100 可用）
  *    该接口不支持按期号过滤参数（实测 lotteryDrawNum / startDrawNum 均被忽略），
  *    因此按期抓取采用「拉近 100 期后在结果中定位」的策略。
  *    返回 value.list[] 与 value.lastPoolDraw，字段 lotteryDrawNum / lotteryDrawResult / lotteryDrawTime
+ *    （中奖通报实测字段：lotteryDrawTime 开奖日期、totalSaleAmount 销售额、
+ *      poolBalanceAfterdraw 奖池、prizeLevelList[].{prizeLevel,stakeCount 中奖注数,
+ *      stakeAmountFormat 单注奖金,totalPrizeamount 奖级奖金总额}、
+ *      overRedLineInfo 限额说明、drawPdfUrl 官方开奖公告 PDF）
+ *    lastPoolDraw 字段少于 list 项，故解析通报时以 list 项优先。
  */
 import { GAMES } from '../../../shared/engine.js';
 
@@ -81,6 +89,15 @@ export async function httpJson(url, referer, timeoutMs = 12000) {
 
 const numsOf = s => String(s || '').split(/[\s,]+/).filter(Boolean).map(Number);
 const dateOf = s => String(s || '').replace(/\(.*\)$/, '').trim().slice(0, 10);
+const clean = v => String(v == null ? '' : v).trim();
+const WEEK_CN = ['日', '一', '二', '三', '四', '五', '六'];
+const CN_NUM = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+/** 福彩 prizegrades.type 是数字 1..7，转成与体彩一致的「一等奖」写法 */
+const cwlLevel = t => `${CN_NUM[Number(t)] || clean(t)}等奖`;
+function weekdayOf(dateStr) {
+  const d = new Date(String(dateStr || '') + 'T00:00:00');
+  return isNaN(d.getTime()) ? '' : WEEK_CN[d.getDay()];
+}
 
 /** 号码校验：按共享引擎的彩种规则核对数量与范围 */
 export function validateNumbers(gameCode, numbers) {
@@ -101,9 +118,65 @@ export function validateNumbers(gameCode, numbers) {
   return { ok: true };
 }
 
-/** 官方奖级金额摘要 → T_DRAW.PRIZE_AMOUNTS（截断到 480 字符内） */
+/** 官方奖级金额摘要 → T_DRAW.PRIZE_AMOUNTS（截断到 480 字符内，兼容旧字段） */
 function prizeSummary(items) {
   return (items || []).slice(0, 8).map(x => `${x.level}:${x.amount}`).join(' | ').slice(0, 480);
+}
+
+/**
+ * 统一「中奖结果通报」模型（随开奖号码一起入库 T_DRAW.NOTICE_JSON）
+ * 两家官网字段命名不同，这里抹平差异，前端只需一套渲染：
+ *   drawDate/weekday 开奖日期与星期、sales 本期销售额、poolBalance 奖池余额、
+ *   prizeLevels[] 各奖级（level 名称 / count 中奖注数 / amount 单注奖金 / total 奖级奖金总额）、
+ *   note 官方特别说明（一等奖中奖地分布、限额调整等）、noticeUrl/noticeLabel 官方公告链接。
+ * 金额与注数保留官网原始字符串（可能带千分位逗号或 "-1"），由前端格式化。
+ */
+function noticeModel(o) {
+  return {
+    drawDate: clean(o.drawDate).slice(0, 20),
+    weekday: clean(o.weekday).slice(0, 4),
+    sales: clean(o.sales).slice(0, 30),
+    poolBalance: clean(o.poolBalance).slice(0, 30),
+    prizeLevels: (o.prizeLevels || []).filter(x => x && clean(x.level)).slice(0, 20).map(x => ({
+      level: clean(x.level).slice(0, 40), count: clean(x.count).slice(0, 20),
+      amount: clean(x.amount).slice(0, 30), total: clean(x.total).slice(0, 30)
+    })),
+    note: clean(o.note).slice(0, 480),
+    noticeUrl: clean(o.noticeUrl).slice(0, 300),
+    noticeLabel: clean(o.noticeLabel).slice(0, 60),
+    source: clean(o.source)
+  };
+}
+
+/** 福彩 result → 中奖结果通报 */
+function parseCwlNotice(r) {
+  return noticeModel({
+    drawDate: dateOf(r.date), weekday: clean(r.week),
+    sales: r.sales, poolBalance: r.poolmoney,
+    prizeLevels: (r.prizegrades || [])
+      .filter(x => clean(x.typenum) || clean(x.typemoney))
+      .map(x => ({ level: cwlLevel(x.type), count: clean(x.typenum), amount: clean(x.typemoney), total: '' })),
+    note: [clean(r.content), clean(r.prizeSpecialInfo), clean(r.compLimitInfo)].filter(Boolean).join('；'),
+    noticeUrl: clean(r.detailsLink) ? 'https://www.cwl.gov.cn' + clean(r.detailsLink) : '',
+    noticeLabel: '中国福彩网开奖公告', source: 'CWL'
+  });
+}
+
+/** 体彩 list 项 → 中奖结果通报（stakeAmountFormat="-1" 表示官网无该奖级奖金，置空） */
+function parseSportteryNotice(r) {
+  const d = dateOf(r.lotteryDrawTime);
+  return noticeModel({
+    drawDate: d, weekday: weekdayOf(d),
+    sales: r.totalSaleAmount, poolBalance: r.poolBalanceAfterdraw || r.poolBalance,
+    prizeLevels: (r.prizeLevelList || []).map(x => ({
+      level: clean(x.prizeLevel),
+      count: clean(x.stakeCount),
+      amount: clean(x.stakeAmountFormat) === '-1' ? '' : clean(x.stakeAmountFormat),
+      total: clean(x.totalPrizeamount)
+    })),
+    note: clean(r.overRedLineInfo),
+    noticeUrl: clean(r.drawPdfUrl), noticeLabel: '中国体彩网开奖公告 PDF', source: 'SPORTTERY'
+  });
 }
 
 /** 福彩单条 result → 统一开奖模型 */
@@ -111,14 +184,16 @@ function parseCwl(gameCode, r) {
   const code = String(r.code || '').trim();
   const front = numsOf(r.red);
   const back = r.blue ? numsOf(r.blue) : [];
+  const grades = (r.prizegrades || [])
+    .filter(x => x.typemoney && x.typemoney !== '0')
+    .map(x => ({ level: cwlLevel(x.type), amount: x.typemoney }));
   return {
     gameCode, period: code,
     numbers: { front, back },
     drawDate: dateOf(r.date),
     source: 'CWL',
-    prizeAmounts: prizeSummary((r.prizegrades || [])
-      .filter(x => x.typemoney && x.typemoney !== '0')
-      .map(x => ({ level: `${x.type}等奖`, amount: x.typemoney })))
+    prizeAmounts: prizeSummary(grades),
+    notice: parseCwlNotice(r)
   };
 }
 
@@ -128,14 +203,16 @@ function parseSporttery(gameCode, r) {
   const g = GAMES[gameCode];
   const front = all.slice(0, g.front.n);
   const back = g.back ? all.slice(g.front.n, g.front.n + g.back.n) : [];
+  const grades = (r.prizeLevelList || [])
+    .filter(x => x.stakeAmountFormat && x.stakeAmountFormat !== '0')
+    .map(x => ({ level: x.prizeLevel, amount: x.stakeAmountFormat }));
   return {
     gameCode, period: String(r.lotteryDrawNum || '').trim(),
     numbers: { front, back },
     drawDate: dateOf(r.lotteryDrawTime),
     source: 'SPORTTERY',
-    prizeAmounts: prizeSummary((r.prizeLevelList || [])
-      .filter(x => x.stakeAmountFormat && x.stakeAmountFormat !== '0')
-      .map(x => ({ level: x.prizeLevel, amount: x.stakeAmountFormat })))
+    prizeAmounts: prizeSummary(grades),
+    notice: parseSportteryNotice(r)
   };
 }
 
@@ -168,7 +245,8 @@ export async function fetchSportteryRecent(gameCode, count) {
   if (!j.success || j.errorCode !== '0' || !j.value) throw new Error(j.errorMessage || '体彩接口返回异常');
   const v = j.value;
   const seen = new Set(), out = [];
-  for (const r of [v.lastPoolDraw, ...(v.list || [])]) {
+  // list 项字段比 lastPoolDraw 更全（含销售额/公告 PDF/限额说明），优先采用
+  for (const r of [...(v.list || []), v.lastPoolDraw]) {
     if (!r || !r.lotteryDrawNum || seen.has(r.lotteryDrawNum)) continue;
     seen.add(r.lotteryDrawNum);
     out.push(parseSporttery(gameCode, r));

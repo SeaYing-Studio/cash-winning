@@ -74,7 +74,8 @@ export async function fetchPeriod(gameCode, period) {
       return { ok: false, message: '官方返回号码校验未通过：' + v.reason };
     }
     const saved = await dao.upsertFetchedDraw(remote);
-    const msg = `已从${SOURCES[map.source].name}获取第 ${p} 期开奖号码并入库`;
+    const hasNotice = !!(remote.notice && (remote.notice.drawDate || (remote.notice.prizeLevels || []).length));
+    const msg = `已从${SOURCES[map.source].name}获取第 ${p} 期开奖号码并入库` + (hasNotice ? '（含开奖日期与中奖结果通报）' : '');
     await log({ gameCode, period: p, source: map.source, action: 'period', status: 'success', message: msg, countNo: 1, elapsedMs });
     return { ok: true, message: msg, draw: { ...saved, numbers: remote.numbers } };
   } catch (e) {
@@ -101,7 +102,7 @@ export async function fetchRecent(gameCode, count) {
       items.push(await dao.upsertFetchedDraw(d));
     }
     const elapsedMs = Date.now() - t0;
-    const msg = `已从${SOURCES[map.source].name}同步最近 ${items.length} 期开奖结果` + (skipped.length ? `，跳过 ${skipped.length} 条异常数据` : '');
+    const msg = `已从${SOURCES[map.source].name}同步最近 ${items.length} 期开奖结果（含开奖日期与中奖结果通报）` + (skipped.length ? `，跳过 ${skipped.length} 条异常数据` : '');
     await log({ gameCode, source: map.source, action: 'recent', status: items.length ? 'success' : 'empty', message: msg, countNo: items.length, elapsedMs });
     return { ok: true, message: msg, saved: items.length, skipped, periods: items.map(x => x.period), items };
   } catch (e) {

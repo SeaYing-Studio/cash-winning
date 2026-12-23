@@ -18,6 +18,14 @@
     return d;
   }
 
+  /** V0.8 兼容旧本地数据：给示例开奖数据补一份通报，打开即可看到通报版式 */
+  function migrateNotice(d){
+    if(!window.SEED_NOTICE||!Array.isArray(d.draws)||d.draws.some(x=>x.notice))return d;
+    const one=d.draws.find(x=>x.gameCode==='ssq');
+    if(one){one.notice=clone(window.SEED_NOTICE);if(!one.drawDate)one.drawDate=window.SEED_NOTICE.drawDate;if(!one.source)one.source='CWL（示例）'}
+    return d;
+  }
+
   function load(){
     try{
       const raw=localStorage.getItem(KEY);
@@ -28,7 +36,7 @@
           if(!d.lucky)d.lucky=[];
           if(!d.luckyRules)d.luckyRules=window.Lucky?clone(window.Lucky.DEFAULT_RULES):[];
           if(!d.luckyGens)d.luckyGens=[];
-          return migrateRules(d);
+          return migrateNotice(migrateRules(d));
         }
       }
     }catch(e){}
@@ -37,7 +45,7 @@
     if(!s.lucky)s.lucky=[];
     if(!s.luckyRules)s.luckyRules=window.Lucky?clone(window.Lucky.DEFAULT_RULES):[];
     if(!s.luckyGens)s.luckyGens=[];
-    migrateRules(s);
+    migrateNotice(migrateRules(s));
     localStorage.setItem(KEY,JSON.stringify(s));
     return s;
   }

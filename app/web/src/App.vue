@@ -32,7 +32,7 @@ const PAGE_DESC = {
   entry: '点选我的号码，保存为一张票；若该期开奖数据已录入，可直接匹配',
   lucky: '自定义录入幸运数字，配置随机规则；选彩种后一键生成多组符合该彩种规则的号码，可保存为票并留痕',
   trend: '按彩种展示近 N 期号码分布矩阵、逐期遗漏与走势连线；数据来自本机开奖数据（官方抓取 / 新浪走势页补齐），页面不直连第三方',
-  draws: '维护各彩种各期开奖号码。期号可选「系统选择」（先月份后期号，按开奖周期推算）或「手工输入」；选中本地已有期号后开奖号自动回填',
+  draws: '维护各彩种各期开奖号码，并展示官网同步的开奖日期与中奖结果通报。期号可选「系统选择」（先月份后期号）或「手工输入」；选中本地已有期号后开奖号自动回填',
   tickets: '历次输入的号码记录，点「查询」就地展开这张票的号码与开奖号对照；中选球实心显示、未中球半透明',
   queries: '每次匹配的结果留痕，我的号码与开奖号并列展示；中选球实心、未中球半透明。同一张票多次查询保留多条',
   stats: '累计录入、中奖次数、固定奖金与彩种分布',
@@ -205,6 +205,34 @@ const weekPeriods = computed(() => {
   return periodsInRange(drawForm.game, mon, sun);
 });
 const drawFormTitle = computed(() => drawForm.editId ? '编辑开奖数据' : '添加开奖数据');
+
+/* ---------- 开奖日期与中奖结果通报（官网接口结构化数据，存 T_DRAW.NOTICE_JSON） ---------- */
+const currentDraw = computed(() => {
+  const p = String(drawForm.period).trim();
+  return p ? DB.draws.find(d => d.gameCode === drawForm.game && d.period === p) || null : null;
+});
+const currentNotice = computed(() => currentDraw.value?.notice || null);
+/** 官网金额/注数为字符串，可能带千分位逗号 */
+function numOf(s) { return Number(String(s == null ? '' : s).replace(/[^\d.-]/g, '')); }
+function fmtAmount(s) {
+  if (s == null || s === '') return '—';
+  const n = numOf(s);
+  return Number.isFinite(n) && n > 0 ? n.toLocaleString('zh-CN') : '—';
+}
+function fmtCount(s) {
+  if (s == null || s === '') return '—';
+  const n = numOf(s);
+  return Number.isFinite(n) ? n.toLocaleString('zh-CN') : '—';
+}
+/** 已存列表一键定位到某期的通报 */
+function viewNotice(d) {
+  drawForm.game = d.gameCode;
+  drawForm.periodMode = 'manual';
+  setPeriodInput(d.period);
+  onDrawPeriodInput();
+  const el = document.getElementById('noticeCard');
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 const drawHint = computed(() => {
   const p = String(drawForm.period).trim();
   if (drawForm.editId) return { cls: 'loaded', text: '已找到本地开奖数据，号码已回填（选中态）。可直接修改后保存。' };
@@ -784,7 +812,7 @@ onMounted(async () => {
           <button class="btn" :disabled="fetching" @click="checkSources">检测数据源</button>
           <button class="btn" @click="go('system')">抓取日志 →</button>
         </div>
-        <div class="hint">由用户手动触发，从官网接口读取该彩种该期的<b>正式开奖号码</b>并写入本机 Oracle；号码按彩种规则校验后自动回填下方。体彩接口不支持按期号过滤，按期抓取会在官方最近 100 期中定位。{{ sourceMeta?.periodHint?.[drawForm.game] ? '期号格式：' + sourceMeta.periodHint[drawForm.game] : '' }}</div>
+        <div class="hint">由用户手动触发，从官网接口读取该彩种该期的<b>正式开奖号码、开奖日期与中奖结果通报</b>并写入本机 Oracle；号码按彩种规则校验后自动回填下方，通报展示在下方卡片中。体彩接口不支持按期号过滤，按期抓取会在官方最近 100 期中定位。{{ sourceMeta?.periodHint?.[drawForm.game] ? '期号格式：' + sourceMeta.periodHint[drawForm.game] : '' }}</div>
         <div v-if="fetchNotice" class="draw-hint" :class="fetchNotice.cls">{{ fetchNotice.text }}</div>
       </div>
 
@@ -814,14 +842,36 @@ onMounted(async () => {
         </div>
         <div style="margin-top:12px;display:flex;gap:8px"><button class="btn btn-p" @click="saveDraw">保存开奖数据</button><button class="btn" @click="resetDrawForm">清空</button></div>
       </div>
+
+      <div class="card" id="noticeCard">
+        <div class="card-h"><div class="card-t">开奖日期与中奖结果通报</div><div class="card-sub">{{ currentDraw ? gameName(currentDraw.gameCode) + ' 第 ' + currentDraw.period + ' 期 · ' + (currentDraw.source || '手工录入') : '选择期号后展示' }}</div></div>
+        <div v-if="!currentDraw" class="notice-empty">请先在上方选择或输入期号，且该期开奖数据已录入；也可点击下方「已存开奖数据」任一期的「通报」按钮直接查看。</div>
+        <template v-else-if="currentNotice">
+          <div class="notice-meta">
+            <div class="notice-item"><span class="k">开奖日期</span><span class="v">{{ currentNotice.drawDate || '—' }}<span v-if="currentNotice.weekday" class="wk">周{{ currentNotice.weekday }}</span></span></div>
+            <div class="notice-item"><span class="k">本期销售额</span><span class="v">{{ currentNotice.sales ? fmtAmount(currentNotice.sales) + ' 元' : '—' }}</span></div>
+            <div class="notice-item"><span class="k">奖池余额</span><span class="v">{{ currentNotice.poolBalance && numOf(currentNotice.poolBalance) > 0 ? fmtAmount(currentNotice.poolBalance) + ' 元' : '—' }}</span></div>
+            <div class="notice-item"><span class="k">官方公告</span><span class="v"><a v-if="currentNotice.noticeUrl" :href="currentNotice.noticeUrl" target="_blank" rel="noopener">{{ currentNotice.noticeLabel || '查看官方公告' }} ↗</a><span v-else>—</span></span></div>
+          </div>
+          <div v-if="currentNotice.prizeLevels && currentNotice.prizeLevels.length" class="tbl-wrap"><table>
+            <thead><tr><th>奖级</th><th>中奖注数</th><th>单注奖金（元）</th><th>该奖级奖金总额（元）</th></tr></thead>
+            <tbody><tr v-for="(p,i) in currentNotice.prizeLevels" :key="i"><td>{{ p.level }}</td><td class="mono">{{ fmtCount(p.count) }}</td><td class="mono">{{ fmtAmount(p.amount) }}</td><td class="mono">{{ fmtAmount(p.total) }}</td></tr></tbody>
+          </table></div>
+          <div v-else class="notice-empty">该期官网未公布分奖级明细（福彩3D 等数字型玩法常见），可点上方「官方公告」查看原文。</div>
+          <div v-if="currentNotice.note" class="notice-note"><b>官方说明：</b>{{ currentNotice.note }}</div>
+          <div class="hint">开奖日期与中奖结果通报随「获取本期开奖结果 / 同步最近 N 期」从官网接口一并抓取，存入本机 Oracle（T_DRAW.NOTICE_JSON）；手工录入或第三方转载补齐的期次不含通报。金额单位为元，仅供参考，最终以官方公告为准。</div>
+        </template>
+        <div v-else class="notice-empty">第 {{ currentDraw.period }} 期暂无官方中奖结果通报（该期可能来自手工录入或新浪走势页补齐）。点击上方「获取本期开奖结果」，即可从官网同步该期开奖日期、销售额、奖池与各奖级中奖情况。</div>
+      </div>
+
       <div class="card">
         <div class="card-h"><div class="card-t">已存开奖数据</div><div class="card-sub">{{ DB.draws.length }} 期</div></div>
         <div class="tbl-wrap"><table>
           <thead><tr><th>彩种</th><th>期号</th><th>开奖号码</th><th>录入时间</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="d in DB.draws" :key="d.id"><td>{{ gameName(d.gameCode) }}</td><td>{{ d.period }}</td><td class="mono">{{ fmtNums(d.numbers.front) }}{{ d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):'' }}</td>
-              <td class="meta">{{ d.createdAt }}<div class="src-line"><span class="badge" :class="d.source&&d.source!=='手工录入'?'b-src':'b-manual'">{{ d.source||'手工录入' }}</span><span v-if="d.drawDate">{{ d.drawDate }} 开奖</span><span v-if="d.fetchedAt">· 抓取 {{ d.fetchedAt }}</span></div></td>
-              <td><button class="btn btn-sm" @click="editDraw(d)">编辑</button> <button class="btn btn-sm" @click="delDraw(d)">删除</button></td></tr>
+              <td class="meta">{{ d.createdAt }}<div class="src-line"><span class="badge" :class="d.source&&d.source!=='手工录入'?'b-src':'b-manual'">{{ d.source||'手工录入' }}</span><span v-if="d.notice" class="badge b-info">含通报</span><span v-if="d.drawDate">{{ d.drawDate }} 开奖</span><span v-if="d.fetchedAt">· 抓取 {{ d.fetchedAt }}</span></div></td>
+              <td><button class="btn btn-sm" @click="viewNotice(d)">通报</button> <button class="btn btn-sm" @click="editDraw(d)">编辑</button> <button class="btn btn-sm" @click="delDraw(d)">删除</button></td></tr>
             <tr v-if="!DB.draws.length"><td colspan="5" class="meta">暂无数据</td></tr>
           </tbody>
         </table></div>

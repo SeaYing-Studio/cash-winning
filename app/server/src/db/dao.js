@@ -20,6 +20,25 @@ const toISO = d => {
   return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())} ${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`;
 };
 
+/** T_DRAW.NOTICE_JSON ↔ 结构化「中奖结果通报」；VARCHAR2(4000)，超长只保留文本摘要 */
+const parseNotice = s => {
+  if (!s) return null;
+  try { const o = JSON.parse(String(s)); return o && typeof o === 'object' ? o : null; }
+  catch { return null; }
+};
+const noticeToStr = n => {
+  if (!n) return null;
+  let s = JSON.stringify(n);
+  if (s.length > 3800) s = JSON.stringify({ ...n, prizeLevels: (n.prizeLevels || []).slice(0, 6), note: String(n.note || '').slice(0, 200) });
+  // 极端情况下再退到只留摘要字段，保证入库的始终是合法 JSON
+  if (s.length > 3800) s = JSON.stringify({
+    drawDate: n.drawDate || '', weekday: n.weekday || '', sales: n.sales || '', poolBalance: n.poolBalance || '',
+    prizeLevels: [], note: String(n.note || '').slice(0, 200), noticeUrl: n.noticeUrl || '',
+    noticeLabel: n.noticeLabel || '', source: n.source || ''
+  });
+  return s.slice(0, 3800);
+};
+
 /* ---------- T_TICKET 历次录入 ---------- */
 export async function listTickets() {
   const rs = rows(await query('SELECT * FROM T_TICKET ORDER BY CREATED_AT DESC'));
@@ -58,7 +77,8 @@ export async function listDraws() {
     id: r.id, gameCode: r.game_code, period: r.period,
     numbers: { front: toNums(r.numbers_front), back: toNums(r.numbers_back) },
     prizeAmounts: r.prize_amounts, createdAt: toISO(r.created_at),
-    source: r.source || null, drawDate: r.draw_date || null, fetchedAt: toISO(r.fetched_at)
+    source: r.source || null, drawDate: r.draw_date || null, fetchedAt: toISO(r.fetched_at),
+    notice: parseNotice(r.notice_json)
   }));
 }
 
@@ -70,7 +90,8 @@ export async function getDraw(gameCode, period) {
     id: r.id, gameCode: r.game_code, period: r.period,
     numbers: { front: toNums(r.numbers_front), back: toNums(r.numbers_back) },
     prizeAmounts: r.prize_amounts, createdAt: toISO(r.created_at),
-    source: r.source || null, drawDate: r.draw_date || null, fetchedAt: toISO(r.fetched_at)
+    source: r.source || null, drawDate: r.draw_date || null, fetchedAt: toISO(r.fetched_at),
+    notice: parseNotice(r.notice_json)
   };
 }
 
@@ -84,35 +105,39 @@ export async function upsertDraw(d) {
     );
   } else {
     await execute(
-      'INSERT INTO T_DRAW (ID,GAME_CODE,PERIOD,NUMBERS_FRONT,NUMBERS_BACK,PRIZE_AMOUNTS,SOURCE,CREATED_AT) VALUES (:id,:g,:p,:front,:back,:pa,:source,SYSDATE)',
-      { id: d.id, g: d.gameCode, p: d.period, front: toStr(d.numbers?.front), back: toStr(d.numbers?.back), pa: d.prizeAmounts || null, source: d.source || '手工录入' }
+      'INSERT INTO T_DRAW (ID,GAME_CODE,PERIOD,NUMBERS_FRONT,NUMBERS_BACK,PRIZE_AMOUNTS,SOURCE,NOTICE_JSON,CREATED_AT) VALUES (:id,:g,:p,:front,:back,:pa,:source,:noticeJson,SYSDATE)',
+      { id: d.id, g: d.gameCode, p: d.period, front: toStr(d.numbers?.front), back: toStr(d.numbers?.back), pa: d.prizeAmounts || null, source: d.source || '手工录入', noticeJson: noticeToStr(d.notice) }
     );
   }
   return d;
 }
 
-/** 联网抓取入库：写入来源、官方开奖日期、抓取时间；同彩种同期覆盖为官方结果 */
+/** 联网抓取入库：写入来源、官方开奖日期、抓取时间与该期中奖结果通报；同彩种同期覆盖为官方结果 */
 export async function upsertFetchedDraw(d) {
   const exist = await getDraw(d.gameCode, d.period);
+  const nj = noticeToStr(d.notice);
   if (exist) {
+    // 第三方转载（新浪走势页）只补号码、不带通报：不覆盖已有的官方通报
+    const noticeSet = nj ? 'NOTICE_JSON=:noticeJson, ' : '';
+    const bind = {
+      front: toStr(d.numbers?.front), back: toStr(d.numbers?.back), pa: d.prizeAmounts || null,
+      source: d.source, drawDate: d.drawDate || null, g: d.gameCode, p: d.period
+    };
+    if (nj) bind.noticeJson = nj;
     await execute(
       `UPDATE T_DRAW SET NUMBERS_FRONT=:front, NUMBERS_BACK=:back, PRIZE_AMOUNTS=:pa,
-       SOURCE=:source, DRAW_DATE=:drawDate, FETCHED_AT=SYSDATE, CREATED_AT=SYSDATE
-       WHERE GAME_CODE=:g AND PERIOD=:p`,
-      {
-        front: toStr(d.numbers?.front), back: toStr(d.numbers?.back), pa: d.prizeAmounts || null,
-        source: d.source, drawDate: d.drawDate || null, g: d.gameCode, p: d.period
-      }
+       SOURCE=:source, DRAW_DATE=:drawDate, ${noticeSet}FETCHED_AT=SYSDATE, CREATED_AT=SYSDATE
+       WHERE GAME_CODE=:g AND PERIOD=:p`, bind
     );
     return { ...d, id: exist.id };
   }
   const id = d.id || randomUUID().replace(/-/g, '');
   await execute(
-    `INSERT INTO T_DRAW (ID,GAME_CODE,PERIOD,NUMBERS_FRONT,NUMBERS_BACK,PRIZE_AMOUNTS,SOURCE,DRAW_DATE,FETCHED_AT,CREATED_AT)
-     VALUES (:id,:g,:p,:front,:back,:pa,:source,:drawDate,SYSDATE,SYSDATE)`,
+    `INSERT INTO T_DRAW (ID,GAME_CODE,PERIOD,NUMBERS_FRONT,NUMBERS_BACK,PRIZE_AMOUNTS,SOURCE,DRAW_DATE,NOTICE_JSON,FETCHED_AT,CREATED_AT)
+     VALUES (:id,:g,:p,:front,:back,:pa,:source,:drawDate,:noticeJson,SYSDATE,SYSDATE)`,
     {
       id, g: d.gameCode, p: d.period, front: toStr(d.numbers?.front), back: toStr(d.numbers?.back),
-      pa: d.prizeAmounts || null, source: d.source, drawDate: d.drawDate || null
+      pa: d.prizeAmounts || null, source: d.source, drawDate: d.drawDate || null, noticeJson: nj
     }
   );
   return { ...d, id };
@@ -222,7 +247,8 @@ export async function ensureFetchSchema() {
   const alters = [
     ['SOURCE', 'ALTER TABLE T_DRAW ADD (SOURCE VARCHAR2(40))'],
     ['DRAW_DATE', 'ALTER TABLE T_DRAW ADD (DRAW_DATE VARCHAR2(20))'],
-    ['FETCHED_AT', 'ALTER TABLE T_DRAW ADD (FETCHED_AT DATE)']
+    ['FETCHED_AT', 'ALTER TABLE T_DRAW ADD (FETCHED_AT DATE)'],
+    ['NOTICE_JSON', 'ALTER TABLE T_DRAW ADD (NOTICE_JSON VARCHAR2(4000))']
   ];
   for (const [name, sql] of alters) if (!has.has(name)) await execute(sql);
 

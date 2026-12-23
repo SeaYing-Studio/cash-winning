@@ -234,10 +234,44 @@
         hint.textContent='请先选择或输入期号，再点选开奖号码。';
       }
     }
-    const rows=DB.draws.map(d=>`<tr><td>${gameName(d.gameCode)}</td><td>${esc(d.period)}</td><td class="mono">${fmtNums(d.numbers.front)}${d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):''}</td><td class="meta">${esc(d.createdAt)}</td><td><button class="btn btn-sm" onclick="editDraw('${d.id}')">编辑</button> <button class="btn btn-sm" onclick="delDraw('${d.id}')">删除</button></td></tr>`).join('');
+    const rows=DB.draws.map(d=>`<tr><td>${gameName(d.gameCode)}</td><td>${esc(d.period)}</td><td class="mono">${fmtNums(d.numbers.front)}${d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):''}</td><td class="meta">${esc(d.createdAt)}${d.notice?'<div class="src-line"><span class="badge b-info">含通报</span><span>'+esc(d.drawDate||'')+(d.drawDate?' 开奖':'')+'</span></div>':''}</td><td><button class="btn btn-sm" onclick="viewNotice('${d.id}')">通报</button> <button class="btn btn-sm" onclick="editDraw('${d.id}')">编辑</button> <button class="btn btn-sm" onclick="delDraw('${d.id}')">删除</button></td></tr>`).join('');
     document.getElementById('drawCount').textContent=DB.draws.length+' 期';
     document.getElementById('drawTable').innerHTML=`<thead><tr><th>彩种</th><th>期号</th><th>开奖号码</th><th>录入时间</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="5" class="meta">暂无数据</td></tr>'}</tbody>`;
+    renderNotice();
   }
+
+  /* ---------- V0.8 开奖日期与中奖结果通报（原型为示例版式，正式版由官网抓取） ---------- */
+  function numOf(s){return Number(String(s==null?'':s).replace(/[^\d.-]/g,''))}
+  function fmtAmount(s){if(s==null||s==='')return '—';const n=numOf(s);return Number.isFinite(n)&&n>0?n.toLocaleString('zh-CN'):'—'}
+  function fmtCount(s){if(s==null||s==='')return '—';const n=numOf(s);return Number.isFinite(n)?n.toLocaleString('zh-CN'):'—'}
+  function renderNotice(){
+    const box=document.getElementById('noticeCard');if(!box)return;
+    const p=drawPeriod.trim();
+    const d=DB.draws.find(x=>x.gameCode===drawGame&&x.period===p);
+    const n=d&&d.notice;
+    const head=`<div class="card-h"><div class="card-t">开奖日期与中奖结果通报</div><div class="card-sub">${d?esc(gameName(drawGame))+' 第 '+esc(d.period)+' 期 · '+(d.source?esc(d.source):'示例数据'):'选择期号后展示'}</div></div>`;
+    if(!d){box.innerHTML=head+'<div class="notice-empty">请先在上方选择或输入期号，且该期开奖数据已录入；也可点击下方「已存开奖数据」任一期的「通报」按钮直接查看。</div>';return}
+    if(!n){box.innerHTML=head+`<div class="notice-empty">第 ${esc(d.period)} 期暂无官方中奖结果通报（该期可能来自手工录入或第三方转载补齐）。原型不联网；正式版点击上方「获取本期开奖结果」即可从官网同步该期开奖日期、销售额、奖池与各奖级中奖情况。</div>`;return}
+    const meta=`<div class="notice-meta">
+      <div class="notice-item"><span class="k">开奖日期</span><span class="v">${esc(n.drawDate||'—')}${n.weekday?'<span class="wk">周'+esc(n.weekday)+'</span>':''}</span></div>
+      <div class="notice-item"><span class="k">本期销售额</span><span class="v">${n.sales?fmtAmount(n.sales)+' 元':'—'}</span></div>
+      <div class="notice-item"><span class="k">奖池余额</span><span class="v">${n.poolBalance&&numOf(n.poolBalance)>0?fmtAmount(n.poolBalance)+' 元':'—'}</span></div>
+      <div class="notice-item"><span class="k">官方公告</span><span class="v">${n.noticeUrl?'<a href="'+esc(n.noticeUrl)+'" target="_blank" rel="noopener">'+esc(n.noticeLabel||'查看官方公告')+' ↗</a>':'—'}</span></div>
+    </div>`;
+    let tbl='';
+    if(n.prizeLevels&&n.prizeLevels.length){
+      tbl='<div class="tbl-wrap"><table><thead><tr><th>奖级</th><th>中奖注数</th><th>单注奖金（元）</th><th>该奖级奖金总额（元）</th></tr></thead><tbody>'+
+        n.prizeLevels.map(x=>`<tr><td>${esc(x.level)}</td><td class="mono">${fmtCount(x.count)}</td><td class="mono">${fmtAmount(x.amount)}</td><td class="mono">${fmtAmount(x.total)}</td></tr>`).join('')+'</tbody></table></div>';
+    }else tbl='<div class="notice-empty">该期官网未公布分奖级明细（福彩3D 等数字型玩法常见），可点上方「官方公告」查看原文。</div>';
+    const note=n.note?`<div class="notice-note"><b>官方说明：</b>${esc(n.note)}</div>`:'';
+    box.innerHTML=head+meta+tbl+note+'<div class="hint">原型为示例数据（取自官网某期公开开奖结果），仅用于展示版式；正式版由后端随「获取本期开奖结果 / 同步最近 N 期」从官网接口抓取并存入本机 Oracle。金额单位为元，仅供参考，最终以官方公告为准。</div>';
+  }
+  function viewNotice(id){
+    const d=DB.draws.find(x=>x.id===id);if(!d)return;
+    editDraw(id);
+    const box=document.getElementById('noticeCard');if(box)box.scrollIntoView({behavior:'smooth',block:'start'});
+  }
+  window.viewNotice=viewNotice;
   function syncDrawPeriod(){
     const el=document.getElementById(periodMode==='auto'?'drawPeriodSel':'drawPeriodManual');
     if(el)drawPeriod=el.value;

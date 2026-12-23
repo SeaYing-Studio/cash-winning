@@ -1,3 +1,21 @@
+/* 原型示例：官方「中奖结果通报」结构（字段与正式版 sources.js 的 noticeModel 一致）。
+   数值取自中国福彩网 2026-12-22 双色球第 2026147 期官网返回，仅用于原型展示版式；
+   正式版由后端按当期官网接口实时抓取，不使用此示例。 */
+window.SEED_NOTICE = {
+  drawDate:'2026-12-22', weekday:'二', sales:'388564464', poolBalance:'1341215901',
+  prizeLevels:[
+    {level:'一等奖',count:'10',amount:'6977421',total:''},
+    {level:'二等奖',count:'212',amount:'116593',total:''},
+    {level:'三等奖',count:'1586',amount:'3000',total:''},
+    {level:'四等奖',count:'76951',amount:'200',total:''},
+    {level:'五等奖',count:'1435131',amount:'10',total:''},
+    {level:'六等奖',count:'11405200',amount:'5',total:''}
+  ],
+  note:'辽宁1注，黑龙江1注，浙江1注，安徽1注，山东2注，湖南2注，贵州1注，新疆1注，共10注。',
+  noticeUrl:'https://www.cwl.gov.cn/c/2026/12/22/677310.shtml',
+  noticeLabel:'中国福彩网开奖公告', source:'CWL'
+};
+
 /* 示例数据：预置几张票、开奖结果、查询结果与扫码记录，便于打开即有内容可看 */
 window.SEED = {
   tickets: [
@@ -8,7 +26,7 @@ window.SEED = {
     {id:'t5',gameCode:'fc3d',period:'2024345',numbers:{front:[4,7,2],back:[]},amount:2,inputType:'手动',barcodeRaw:'',scanDecode:'',createdAt:'2026-12-20 18:40',note:''}
   ],
   draws: [
-    {id:'d1',gameCode:'ssq',period:'2024150',numbers:{front:[1,5,12,18,23,30],back:[9]},createdAt:'2026-12-19 21:30'},
+    {id:'d1',gameCode:'ssq',period:'2024150',numbers:{front:[1,5,12,18,23,30],back:[9]},createdAt:'2026-12-19 21:30',source:'CWL（示例）',drawDate:'2026-12-22',notice:window.SEED_NOTICE},
     {id:'d2',gameCode:'ssq',period:'2024149',numbers:{front:[3,8,14,20,27,16],back:[11]},createdAt:'2026-12-17 21:30'},
     {id:'d3',gameCode:'dlt',period:'24150',numbers:{front:[2,9,15,23,31],back:[4,10]},createdAt:'2026-12-20 21:30'},
     {id:'d4',gameCode:'fc3d',period:'2024345',numbers:{front:[4,7,2],back:[]},createdAt:'2026-12-21 21:20'}

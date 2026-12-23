@@ -108,7 +108,7 @@ app/
 
 ## 联网抓取官方开奖结果
 
-「开奖数据」页顶部工具条提供三个手动操作：**获取本期开奖结果**、**同步最近 N 期**、**检测数据源**；抓取到的官方号码会写入 Oracle 并自动回填下方号码球。「设置与备份」页可查看数据源状态与每次抓取日志。
+「开奖数据」页顶部工具条提供三个手动操作：**获取本期开奖结果**、**同步最近 N 期**、**检测数据源**；抓取到的官方号码会写入 Oracle 并自动回填下方号码球，同时把该期开奖日期与中奖结果通报写入 `T_DRAW.NOTICE_JSON`，展示在「开奖日期与中奖结果通报」卡片中。「设置与备份」页可查看数据源状态与每次抓取日志。
 
 | 数据源 | 覆盖彩种 | 接口（实测 2026-12-23） |
 | --- | --- | --- |
@@ -116,8 +116,8 @@ app/
 | 中国体彩网 `SPORTTERY` | 大乐透 `dlt`(gameNo=85)、排列三 `pl3`(gameNo=35) | `webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry`，需 `Referer: https://www.sporttery.cn/`；不支持按期号过滤，按期抓取在最近 100 期中定位 |
 
 - **官方期号格式**：双色球/福彩3D 为 7 位（`2026145`）；大乐透/排列三为 5 位（`26146`）。期号推算已按此对齐。
-- **入库字段**：`T_DRAW.SOURCE`、`DRAW_DATE`、`FETCHED_AT`、`PRIZE_AMOUNTS`；抓取动作写入 `T_FETCH_LOG`。
-- **结构升级**：`../db/03_upgrade_fetch.sql`（幂等）；后端启动时 `ensureFetchSchema()` 会自动补齐，换机器无需手工执行。
+- **入库字段**：`T_DRAW.SOURCE`、`DRAW_DATE`、`FETCHED_AT`、`PRIZE_AMOUNTS`、`NOTICE_JSON`（V0.8 官方中奖结果通报）；抓取动作写入 `T_FETCH_LOG`。
+- **结构升级**：`../db/03_upgrade_fetch.sql`、`../db/05_upgrade_notice.sql`（均幂等）；后端启动时 `ensureFetchSchema()` 会自动补齐，换机器无需手工执行。
 - **可靠性**：请求串行（间隔 ≥300ms）、超时 12s、失败重试 1 次、号码按彩种规则校验、官方未发布该期明确提示、本地已有数据不受失败影响。
 - **合规**：上述为官网前端内部 JSON 接口，**非开放 API**，无 SLA/版本承诺；仅限个人本机、用户手动触发的低频查询，不后台定时抓取、不批量归档。结果仅供参考，以官方公布为准。
 
@@ -137,6 +137,28 @@ app/
 - 风格偏好存浏览器 `localStorage`（`lotto_theme_v1`），不写入 Oracle、不随备份导出；支持 `?theme=<id>` 直达指定风格（如 `http://127.0.0.1:8787/?theme=dark#system`），便于分享与核对设计稿；「恢复默认」清除内联变量回到 `:root` 默认喜庆浅粉。
 
 **免责**：走势图与随机生成仅用于观察历史形态与娱乐性选号，**不能预测未来开奖、不提高中奖概率**，结果以官方公布为准。
+
+## V0.8 开奖日期与中奖结果通报
+
+两个官网接口在返回开奖号码时已一并返回该期通报数据，`server/src/fetch/sources.js` 的 `noticeModel()` 把它抹平为统一结构：
+
+```js
+notice = { drawDate, weekday, sales, poolBalance,
+           prizeLevels: [{ level, count, amount, total }],
+           note, noticeUrl, noticeLabel, source }
+```
+
+| 通报项 | 福彩 `findDrawNotice` | 体彩 `getHistoryPageListV1.qry` |
+| --- | --- | --- |
+| 开奖日期 | `date` + `week` | `lotteryDrawTime`（星期由日期推算） |
+| 销售额 / 奖池 | `sales` / `poolmoney` | `totalSaleAmount` / `poolBalanceAfterdraw` |
+| 奖级明细 | `prizegrades[].{type,typenum,typemoney}` | `prizeLevelList[].{prizeLevel,stakeCount,stakeAmountFormat,totalPrizeamount}` |
+| 官方说明 / 公告 | `content`、`prizeSpecialInfo`、`detailsLink` | `overRedLineInfo`、`drawPdfUrl` |
+
+- `T_DRAW.NOTICE_JSON VARCHAR2(4000)`（`../db/05_upgrade_notice.sql`，服务启动自愈）；`GET /api/draws` 直接返回 `notice`，备份导出/导入同样包含通报。
+- 「开奖数据」页新增通报卡片：开奖日期与星期、销售额、奖池、官方公告外链、奖级明细表（中奖注数 / 单注奖金 / 奖金总额）、官方说明；「已存开奖数据」列表有「通报」一键定位与「含通报」标记。
+- 手工录入 / 新浪走势页补齐的期次没有通报，页面明确提示并引导点击「获取本期开奖结果」；第三方补齐只补号码，**不覆盖**已有官方通报。
+- 福彩3D 等玩法官网可能不公布分奖级明细（`prizegrades` 为空），页面显示提示并引导查看官方公告原文。
 
 ## 验证
 

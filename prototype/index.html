@@ -207,7 +207,7 @@
     <!-- 开奖数据 -->
     <section class="page" id="page-draws">
       <div class="page-head">
-        <div><div class="crumb">数据与查询 / <b>开奖数据</b></div><div class="page-title">开奖数据</div><div class="page-desc">维护各彩种各期开奖号码。期号可选「系统选择」（先月份后期号，按开奖周期推算）或「手工输入」；选中本地已有期号后开奖号自动回填</div></div>
+        <div><div class="crumb">数据与查询 / <b>开奖数据</b></div><div class="page-title">开奖数据</div><div class="page-desc">维护各彩种各期开奖号码，并展示开奖日期与中奖结果通报。期号可选「系统选择」（先月份后期号，按开奖周期推算）或「手工输入」；选中本地已有期号后开奖号自动回填</div></div>
       </div>
       <div class="fetchbar">
         <div class="fetchbar-t">联网获取官方开奖结果 <span class="meta">原型仅展示设计 · 正式版由本机后端抓取</span></div>
@@ -218,7 +218,7 @@
           <button class="btn" onclick="protoFetchRecent()">期</button>
           <button class="btn" onclick="protoCheckSources()">检测数据源</button>
         </div>
-        <div class="hint">正式版由 Node 后端请求中国福彩网 / 中国体彩网官网前端 JSON 接口，读取该彩种该期的<b>正式开奖号码</b>，校验后写入本机 Oracle 并自动回填下方号码球。体彩接口不支持按期号过滤，按期抓取会在官方最近 100 期中定位。期号格式：双色球/福彩3D 为 7 位（2026145），大乐透/排列三为 5 位（26146）。</div>
+        <div class="hint">正式版由 Node 后端请求中国福彩网 / 中国体彩网官网前端 JSON 接口，读取该彩种该期的<b>正式开奖号码、开奖日期与中奖结果通报</b>（销售额、奖池、各奖级中奖注数与奖金、官方公告），校验后写入本机 Oracle 并自动回填下方号码球，通报展示在下方卡片中。体彩接口不支持按期号过滤，按期抓取会在官方最近 100 期中定位。期号格式：双色球/福彩3D 为 7 位（2026145），大乐透/排列三为 5 位（26146）。</div>
         <div class="draw-hint empty" id="fetchHint">原型不联网，点击上方按钮可查看正式版的抓取行为与数据源说明。</div>
       </div>
       <div class="card">
@@ -246,6 +246,7 @@
           <button class="btn" onclick="resetDrawForm()">清空</button>
         </div>
       </div>
+      <div class="card" id="noticeCard"></div>
       <div class="card">
         <div class="card-h"><div class="card-t">已存开奖数据</div><div class="card-sub" id="drawCount"></div></div>
         <div class="tbl-wrap"><table id="drawTable"></table></div>
