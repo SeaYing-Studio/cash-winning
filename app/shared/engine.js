@@ -118,7 +118,9 @@ export function decodeCode(raw) {
   return { ok: true, code, codeType, decodedType, note, rawLength: code.length };
 }
 
-/** 期号推算：按彩种开奖周期生成某月内的期号（推算值，仅供参考） */
+/** 期号推算：按彩种开奖周期生成某月内的期号（推算值，仅供参考）。
+ *  期号格式对齐官方：ssq/fc3d 为 4 位年份+3 位期序（2026145），
+ *  dlt/pl3 为 2 位年份+3 位期序（26146 / 26342），均为官网接口实测格式。 */
 /** 按开奖日推算任意日期区间内的期号（推算值，非官方真实期号）。
  *  from/to 为 Date；用于「本周期号」快捷条与「月份→期号」二级联动。 */
 export function periodsInRange(gameCode, from, to) {
@@ -126,7 +128,7 @@ export function periodsInRange(gameCode, from, to) {
     ssq: { days: [2, 4, 0], fmt: 'full' },
     dlt: { days: [1, 3, 6], fmt: 'short' },
     fc3d: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'full' },
-    pl3: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'full' }
+    pl3: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'short' }
   };
   const rule = rules[gameCode] || rules.ssq;
   const y = from.getFullYear();
@@ -151,7 +153,7 @@ export function periodsForMonth(gameCode, year, month) {
     ssq: { days: [2, 4, 0], fmt: 'full' },
     dlt: { days: [1, 3, 6], fmt: 'short' },
     fc3d: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'full' },
-    pl3: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'full' }
+    pl3: { days: [0, 1, 2, 3, 4, 5, 6], fmt: 'short' }
   };
   const rule = rules[gameCode] || rules.ssq;
   let seq = 0;

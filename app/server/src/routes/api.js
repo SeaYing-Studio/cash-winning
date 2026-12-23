@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { match, decodeCode, periodsForMonth, GAMES } from '../../../shared/engine.js';
 import * as dao from '../db/dao.js';
+import { sourceMeta, fetchPeriod, fetchRecent, checkSources, fetchLogs } from '../fetch/service.js';
 
 const router = Router();
 const ok = (res, data) => res.json({ ok: true, data });
@@ -121,6 +122,21 @@ router.post('/import', async (req, res) => {
 });
 router.post('/clear', async (req, res) => {
   try { await dao.clearAll(); ok(res, { cleared: true }); } catch (e) { fail(res, e); }
+});
+
+/* ---------- 联网抓取：官方开奖结果 ---------- */
+router.get('/fetch/sources', (req, res) => ok(res, sourceMeta()));
+router.post('/fetch/check', async (req, res) => {
+  try { ok(res, { results: await checkSources() }); } catch (e) { fail(res, e); }
+});
+router.post('/fetch/period', async (req, res) => {
+  try { ok(res, await fetchPeriod(req.body?.gameCode, req.body?.period)); } catch (e) { fail(res, e); }
+});
+router.post('/fetch/recent', async (req, res) => {
+  try { ok(res, await fetchRecent(req.body?.gameCode, req.body?.count)); } catch (e) { fail(res, e); }
+});
+router.get('/fetch/logs', async (req, res) => {
+  try { ok(res, { logs: await fetchLogs(req.query.limit) }); } catch (e) { fail(res, e); }
 });
 
 export default router;

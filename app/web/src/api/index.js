@@ -30,5 +30,10 @@ export const api = {
   stats: () => req('/stats'),
   rules: () => req('/rules'),
   importData: data => req('/import', { method: 'POST', body: data }),
-  clearAll: () => req('/clear', { method: 'POST', body: {} })
+  clearAll: () => req('/clear', { method: 'POST', body: {} }),
+  fetchSources: () => req('/fetch/sources'),
+  fetchCheck: () => req('/fetch/check', { method: 'POST', body: {} }),
+  fetchPeriod: (gameCode, period) => req('/fetch/period', { method: 'POST', body: { gameCode, period } }),
+  fetchRecent: (gameCode, count) => req('/fetch/recent', { method: 'POST', body: { gameCode, count } }),
+  fetchLogs: limit => req('/fetch/logs?limit=' + (limit || 50))
 };

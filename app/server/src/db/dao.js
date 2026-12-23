@@ -8,8 +8,16 @@ const rows = rs => rs.map(lower);
 const toStr = nums => (nums || []).map(n => String(n).padStart(2, '0')).join(' ');
 /** 库里的串 → 号码数组 */
 const toNums = s => String(s || '').trim().split(/\s+/).filter(Boolean).map(Number);
-/** DATE → ISO 字符串 */
-const toISO = d => d ? new Date(d).toISOString().replace('T', ' ').slice(0, 19) : null;
+/** DATE → "yyyy-mm-dd HH:MM:SS" 本机时间字符串
+ *  Oracle DATE 无时区：本机实测 DBTIMEZONE=+00:00 / SESSIONTIMEZONE=+08:00，
+ *  SYSDATE 为 UTC。用 toISOString() 会显示 UTC（比北京时间早 8 小时），
+ *  故改用本地 getter，让留痕时间与用户系统时钟一致。 */
+const pad2 = x => String(x).padStart(2, '0');
+const toISO = d => {
+  if (!d) return null;
+  const t = new Date(d);
+  return `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())} ${pad2(t.getHours())}:${pad2(t.getMinutes())}:${pad2(t.getSeconds())}`;
+};
 
 /* ---------- T_TICKET 历次录入 ---------- */
 export async function listTickets() {
@@ -48,7 +56,8 @@ export async function listDraws() {
   return rs.map(r => ({
     id: r.id, gameCode: r.game_code, period: r.period,
     numbers: { front: toNums(r.numbers_front), back: toNums(r.numbers_back) },
-    prizeAmounts: r.prize_amounts, createdAt: toISO(r.created_at)
+    prizeAmounts: r.prize_amounts, createdAt: toISO(r.created_at),
+    source: r.source || null, drawDate: r.draw_date || null, fetchedAt: toISO(r.fetched_at)
   }));
 }
 
@@ -59,10 +68,12 @@ export async function getDraw(gameCode, period) {
   return {
     id: r.id, gameCode: r.game_code, period: r.period,
     numbers: { front: toNums(r.numbers_front), back: toNums(r.numbers_back) },
-    prizeAmounts: r.prize_amounts, createdAt: toISO(r.created_at)
+    prizeAmounts: r.prize_amounts, createdAt: toISO(r.created_at),
+    source: r.source || null, drawDate: r.draw_date || null, fetchedAt: toISO(r.fetched_at)
   };
 }
 
+/** 手工录入/编辑：不改 SOURCE 与 FETCHED_AT（保留抓取来源） */
 export async function upsertDraw(d) {
   const exist = await getDraw(d.gameCode, d.period);
   if (exist) {
@@ -72,11 +83,38 @@ export async function upsertDraw(d) {
     );
   } else {
     await execute(
-      'INSERT INTO T_DRAW (ID,GAME_CODE,PERIOD,NUMBERS_FRONT,NUMBERS_BACK,PRIZE_AMOUNTS,CREATED_AT) VALUES (:id,:g,:p,:front,:back,:pa,SYSDATE)',
-      { id: d.id, g: d.gameCode, p: d.period, front: toStr(d.numbers?.front), back: toStr(d.numbers?.back), pa: d.prizeAmounts || null }
+      'INSERT INTO T_DRAW (ID,GAME_CODE,PERIOD,NUMBERS_FRONT,NUMBERS_BACK,PRIZE_AMOUNTS,SOURCE,CREATED_AT) VALUES (:id,:g,:p,:front,:back,:pa,:source,SYSDATE)',
+      { id: d.id, g: d.gameCode, p: d.period, front: toStr(d.numbers?.front), back: toStr(d.numbers?.back), pa: d.prizeAmounts || null, source: d.source || '手工录入' }
     );
   }
   return d;
+}
+
+/** 联网抓取入库：写入来源、官方开奖日期、抓取时间；同彩种同期覆盖为官方结果 */
+export async function upsertFetchedDraw(d) {
+  const exist = await getDraw(d.gameCode, d.period);
+  if (exist) {
+    await execute(
+      `UPDATE T_DRAW SET NUMBERS_FRONT=:front, NUMBERS_BACK=:back, PRIZE_AMOUNTS=:pa,
+       SOURCE=:source, DRAW_DATE=:drawDate, FETCHED_AT=SYSDATE, CREATED_AT=SYSDATE
+       WHERE GAME_CODE=:g AND PERIOD=:p`,
+      {
+        front: toStr(d.numbers?.front), back: toStr(d.numbers?.back), pa: d.prizeAmounts || null,
+        source: d.source, drawDate: d.drawDate || null, g: d.gameCode, p: d.period
+      }
+    );
+    return { ...d, id: exist.id };
+  }
+  const id = d.id || randomUUID().replace(/-/g, '');
+  await execute(
+    `INSERT INTO T_DRAW (ID,GAME_CODE,PERIOD,NUMBERS_FRONT,NUMBERS_BACK,PRIZE_AMOUNTS,SOURCE,DRAW_DATE,FETCHED_AT,CREATED_AT)
+     VALUES (:id,:g,:p,:front,:back,:pa,:source,:drawDate,SYSDATE,SYSDATE)`,
+    {
+      id, g: d.gameCode, p: d.period, front: toStr(d.numbers?.front), back: toStr(d.numbers?.back),
+      pa: d.prizeAmounts || null, source: d.source, drawDate: d.drawDate || null
+    }
+  );
+  return { ...d, id };
 }
 
 export async function deleteDraw(id) {
@@ -145,6 +183,7 @@ export async function clearAll() {
   await execute('DELETE FROM T_SCAN');
   await execute('DELETE FROM T_TICKET');
   await execute('DELETE FROM T_DRAW');
+  await execute('DELETE FROM T_FETCH_LOG');
 }
 
 export async function importData(data) {
@@ -162,4 +201,52 @@ export async function importData(data) {
     tickets: (data.tickets || []).length, draws: (data.draws || []).length,
     queries: (data.queries || []).length, scans: (data.scans || []).length
   };
+}
+
+/* ---------- 联网抓取：结构自愈 + 日志 ---------- */
+/** 幂等：已执行过 03_upgrade_fetch.sql 则什么都不做，方便换机器直接跑 */
+export async function ensureFetchSchema() {
+  const cols = rows(await query("SELECT COLUMN_NAME FROM USER_TAB_COLUMNS WHERE TABLE_NAME='T_DRAW'"));
+  const has = new Set(cols.map(c => String(c.column_name || c.COLUMN_NAME).toUpperCase()));
+  const alters = [
+    ['SOURCE', 'ALTER TABLE T_DRAW ADD (SOURCE VARCHAR2(40))'],
+    ['DRAW_DATE', 'ALTER TABLE T_DRAW ADD (DRAW_DATE VARCHAR2(20))'],
+    ['FETCHED_AT', 'ALTER TABLE T_DRAW ADD (FETCHED_AT DATE)']
+  ];
+  for (const [name, sql] of alters) if (!has.has(name)) await execute(sql);
+
+  const tabs = rows(await query('SELECT TABLE_NAME FROM USER_TABLES'));
+  if (!tabs.some(t => String(t.table_name || t.TABLE_NAME).toUpperCase() === 'T_FETCH_LOG')) {
+    await execute(`CREATE TABLE T_FETCH_LOG (
+      ID VARCHAR2(32) PRIMARY KEY, GAME_CODE VARCHAR2(20) NOT NULL, PERIOD VARCHAR2(20),
+      SOURCE VARCHAR2(40), ACTION VARCHAR2(30), STATUS VARCHAR2(20), MESSAGE VARCHAR2(500),
+      COUNT_NO NUMBER(6), ELAPSED_MS NUMBER(10), CREATED_AT DATE DEFAULT SYSDATE NOT NULL)`);
+    await execute('CREATE INDEX IDX_FETCH_LOG_TIME ON T_FETCH_LOG(CREATED_AT DESC)');
+  }
+}
+
+export async function insertFetchLog(l) {
+  await execute(
+    `INSERT INTO T_FETCH_LOG (ID,GAME_CODE,PERIOD,SOURCE,ACTION,STATUS,MESSAGE,COUNT_NO,ELAPSED_MS,CREATED_AT)
+     VALUES (:id,:gameCode,:period,:source,:action,:status,:message,:countNo,:elapsedMs,SYSDATE)`,
+    {
+      id: l.id || randomUUID().replace(/-/g, ''),
+      gameCode: l.gameCode || '', period: l.period || null, source: l.source || null,
+      action: l.action || 'period', status: l.status || 'success',
+      message: String(l.message || '').slice(0, 480) || null,
+      countNo: l.countNo || 0, elapsedMs: l.elapsedMs || 0
+    }
+  );
+}
+
+export async function listFetchLogs(limit = 50) {
+  const n = Math.max(1, Math.min(200, Number(limit) || 50));
+  const rs = rows(await query(
+    `SELECT * FROM (SELECT * FROM T_FETCH_LOG ORDER BY CREATED_AT DESC, ID DESC) WHERE ROWNUM <= :n`, { n }
+  ));
+  return rs.map(r => ({
+    id: r.id, gameCode: r.game_code, period: r.period, source: r.source,
+    action: r.action, status: r.status, message: r.message,
+    countNo: r.count_no, elapsedMs: r.elapsed_ms, createdAt: toISO(r.created_at)
+  }));
 }

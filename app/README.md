@@ -4,10 +4,11 @@
 
 ## 技术栈
 
-- **前端**：Vue 3 + Vite（`web/`）
+- **前端**：Vue 3 + Vite（`web/`），**按 `../prototype/` 的 PC 原型 1:1 生成**（8 个页面、浅粉喜庆风、号码球折行/实心半透明规则一致），非简化版
 - **后端**：Node.js + Express（`server/`）
-- **共享规则引擎**：`shared/engine.js`（ES 模块，前后端同源，彩种规则/匹配/解码只维护一份）
-- **数据库**：本地 Oracle 11g，用户 `lotto/lotto`，5 张表（见 `../db/`）
+- **共享规则引擎**：`shared/engine.js`（ES 模块，前后端同源，彩种规则/匹配/解码/期号推算只维护一份）
+- **联网抓取**：`server/src/fetch/`（数据源适配 + 编排服务），从福彩/体彩官网获取彩种对应期号的正式开奖号码
+- **数据库**：本地 Oracle 11g，用户 `lotto/lotto`，6 张表（`../db/01~03`）
 
 ## 快速开始
 
@@ -64,6 +65,8 @@ app/
 │   ├── src/db/dao.js         5 张表的数据访问
 │   ├── src/db/test-connection.js  连接自测
 │   ├── src/routes/api.js     REST API
+│   ├── src/fetch/sources.js  官网数据源适配器（URL/Referer/解析/号码校验）
+│   ├── src/fetch/service.js  抓取编排（限流/重试/入库/日志）
 │   └── src/index.js          入口
 └── web/
     ├── src/App.vue           8 个页面
@@ -87,6 +90,26 @@ app/
 | POST     | `/api/decode`                     | 扫码解码        |
 | GET/POST | `/api/scans`                      | 识票记录        |
 | GET      | `/api/stats`                      | 统计          |
+| GET      | `/api/fetch/sources`              | 数据源元数据与合规说明 |
+| POST     | `/api/fetch/period`               | 按彩种+期号抓取官方开奖结果并入库 |
+| POST     | `/api/fetch/recent`               | 批量同步最近 N 期（上限 100） |
+| POST     | `/api/fetch/check`                | 数据源连通性检测 |
+| GET      | `/api/fetch/logs?limit=`          | 抓取日志 |
+
+## 联网抓取官方开奖结果
+
+「开奖数据」页顶部工具条提供三个手动操作：**获取本期开奖结果**、**同步最近 N 期**、**检测数据源**；抓取到的官方号码会写入 Oracle 并自动回填下方号码球。「设置与备份」页可查看数据源状态与每次抓取日志。
+
+| 数据源 | 覆盖彩种 | 接口（实测 2026-12-23） |
+| --- | --- | --- |
+| 中国福彩网 `CWL` | 双色球 `ssq`、福彩3D `fc3d`(官方名 `3d`) | `www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice`，需 `Referer: https://www.cwl.gov.cn/`，支持按期号精确查 |
+| 中国体彩网 `SPORTTERY` | 大乐透 `dlt`(gameNo=85)、排列三 `pl3`(gameNo=35) | `webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry`，需 `Referer: https://www.sporttery.cn/`；不支持按期号过滤，按期抓取在最近 100 期中定位 |
+
+- **官方期号格式**：双色球/福彩3D 为 7 位（`2026145`）；大乐透/排列三为 5 位（`26146`）。期号推算已按此对齐。
+- **入库字段**：`T_DRAW.SOURCE`、`DRAW_DATE`、`FETCHED_AT`、`PRIZE_AMOUNTS`；抓取动作写入 `T_FETCH_LOG`。
+- **结构升级**：`../db/03_upgrade_fetch.sql`（幂等）；后端启动时 `ensureFetchSchema()` 会自动补齐，换机器无需手工执行。
+- **可靠性**：请求串行（间隔 ≥300ms）、超时 12s、失败重试 1 次、号码按彩种规则校验、官方未发布该期明确提示、本地已有数据不受失败影响。
+- **合规**：上述为官网前端内部 JSON 接口，**非开放 API**，无 SLA/版本承诺；仅限个人本机、用户手动触发的低频查询，不后台定时抓取、不批量归档。结果仅供参考，以官方公布为准。
 
 ## 验证
 

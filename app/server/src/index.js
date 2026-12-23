@@ -4,9 +4,11 @@ import fs from 'node:fs';
 import { config } from './config.js';
 import { initOracle, closePool } from './db/oracle.js';
 import api from './routes/api.js';
+import { initFetch } from './fetch/service.js';
 
 async function main() {
   await initOracle();
+  await initFetch();   // 幂等：补齐抓取所需列与日志表
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));

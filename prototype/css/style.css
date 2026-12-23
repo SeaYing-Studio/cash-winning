@@ -213,3 +213,15 @@ label.fl{font-size:12.5px;color:var(--text2);display:block;margin-bottom:5px}
 .modal-b{padding:20px;line-height:1.8}
 .modal-f{padding:12px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:9px}
 .x{cursor:pointer;color:var(--faint);font-size:19px;line-height:1}
+
+/* ---- V0.5 联网抓取开奖结果设计 ---- */
+.fetchbar{background:linear-gradient(180deg,#FFF7F9,#FDEEF2);border:1px solid #F5C9D5;border-radius:var(--r);padding:14px 16px;margin-bottom:14px}
+.fetchbar-t{font-size:13px;font-weight:600;color:var(--primary-d);margin-bottom:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fetchbar-t::before{content:"";width:3px;height:13px;background:var(--primary);border-radius:2px}
+.fetchbar-t .meta{font-weight:400;margin:0}
+.fetchbar .inp{width:auto;padding:5px 8px}
+.fetchbar .form-row{margin-bottom:6px}
+.badge.b-src{background:var(--info-bg);color:var(--primary-d);border:1px solid #F2CBD6;font-size:10px;line-height:15px;padding:0 5px}
+.src-card{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:8px;background:#FFFAFB}
+.src-card b{font-size:12.5px}
+.src-card .meta{margin-top:3px;line-height:1.5}

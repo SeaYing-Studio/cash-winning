@@ -229,7 +229,7 @@
         hint.textContent='已找到本地开奖数据，号码已回填（选中态）。可直接修改后保存。';
       }else if(p){
         hint.className='draw-hint';hint.style.display='';
-        hint.textContent=`本地暂无「${p}」的开奖数据。原型不联网抓取，请在下方点选号码后保存；正式版接入开奖数据源后即可自动显示并回填。`;
+        hint.textContent=`本地暂无「${p}」的开奖数据。原型不联网；正式版点击上方「获取本期开奖结果」即可从官网抓取该期正式号码并自动回填。`;
       }else{
         hint.className='draw-hint empty';hint.style.display='';
         hint.textContent='请先选择或输入期号，再点选开奖号码。';
@@ -253,7 +253,7 @@
     ssq:{days:[2,4,0],fmt:'full'},                 // 双色球：周二/四/日
     dlt:{days:[1,3,6],fmt:'short'},                 // 大乐透：周一/三/六，期号两位年份
     fc3d:{days:[0,1,2,3,4,5,6],fmt:'full'},         // 3D：每天
-    pl3:{days:[0,1,2,3,4,5,6],fmt:'full'}           // 排列三：每天
+    pl3:{days:[0,1,2,3,4,5,6],fmt:'short'}          // 排列三：每天，官方期号为 2 位年份+3 位期序
   };
   // 按开奖日推算某段日期内的期号（规则推算值，非官方真实期号）
   function periodsInRange(from,to){
@@ -369,6 +369,30 @@
   }
   function delDraw(id){if(!confirm('删除这条开奖数据？'))return;DB.draws=DB.draws.filter(d=>d.id!==id);persist();renderDraws()}
   window.drawGameChange=drawGameChange;window.selDrawFront=selDrawFront;window.selDrawBack=selDrawBack;window.onDrawPeriodInput=onDrawPeriodInput;window.pickDrawPeriod=pickDrawPeriod;window.setPeriodMode=setPeriodMode;window.onDrawMonthChange=onDrawMonthChange;window.resetDrawForm=resetDrawForm;window.saveDraw=saveDraw;window.editDraw=editDraw;window.delDraw=delDraw;
+
+  /* ---------- V0.5 联网抓取设计（原型只展示说明，正式版由后端实现） ---------- */
+  function fetchHint(text,cls){
+    const h=document.getElementById('fetchHint');
+    if(h){h.className='draw-hint '+(cls||'');h.textContent=text}
+  }
+  function protoFetchCurrent(){
+    const p=drawPeriod.trim();
+    if(!p){fetchHint('请先选择或输入期号，再点击「获取本期开奖结果」。','');openModal('提示','<p>请先选择或输入期号。</p>');return}
+    const g=GAMES[drawGame],src=(drawGame==='ssq'||drawGame==='fc3d')?'中国福彩网':'中国体彩网';
+    fetchHint(`正式版将向${src}请求 ${g.name} 第 ${p} 期的正式开奖号码，校验后写入本机 Oracle 并自动回填下方号码球。`,'loaded');
+    openModal('正式版 · 获取本期开奖结果',`<p>彩种：<b>${g.name}</b>　期号：<b>${esc(p)}</b></p><p>正式版由本机 Node 后端请求 <b>${src}</b> 的官网前端 JSON 接口，读取该期正式开奖号码，按彩种规则校验数量与范围后写入 T_DRAW（记录来源、官方开奖日期、抓取时间），并自动回填下方号码球为选中态。</p><p>体彩接口不支持按期号过滤，按期抓取会在官方最近 100 期中定位；若官方未发布该期，会明确提示「未查到」。</p><p>官网内部接口非开放 API，仅限个人本机、用户手动触发的低频查询，不做后台定时抓取。结果仅供参考，以官方公布为准。</p>`);
+  }
+  function protoFetchRecent(){
+    const n=document.getElementById('fetchCount')?document.getElementById('fetchCount').value:'10';
+    const g=GAMES[drawGame];
+    fetchHint(`正式版将同步 ${g.name} 最近 ${n} 期的官方开奖结果（用户手动触发，单次上限 100 期）。`,'loaded');
+    openModal('正式版 · 批量同步',`<p>将抓取 <b>${g.name}</b> 最近 <b>${n}</b> 期的官方开奖结果，逐期校验后写入 T_DRAW，返回官方真实期号列表（不再依赖推算期号）。</p><p>请求串行、最小间隔 300ms，单次上限 100 期；失败自动重试一次并记入抓取日志 T_FETCH_LOG。</p>`);
+  }
+  function protoCheckSources(){
+    fetchHint('正式版会分别向福彩/体彩官网各请求 1 期，检测数据源连通性并显示结果。','loaded');
+    openModal('正式版 · 数据源检测','<p>分别对中国福彩网（双色球/福彩3D）与中国体彩网（大乐透/排列三）做一次轻量请求，返回「可用/不可用」与官方最新期号样例。</p><p>检测结果与每次抓取动作都会写入 T_FETCH_LOG，可在「设置与备份」页查看。</p>');
+  }
+  window.protoFetchCurrent=protoFetchCurrent;window.protoFetchRecent=protoFetchRecent;window.protoCheckSources=protoCheckSources;
 
   /* ---------- 历次录入 ---------- */
   function renderTickets(){

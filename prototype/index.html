@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="彩票号码查询匹配小工具原型：录入我的号码、扫码识票、匹配开奖结果、留存历次记录">
-  <title>彩票号码查询匹配小工具 · 交互原型 V0.4</title>
-  <link rel="stylesheet" href="css/style.css?v=9">
+  <title>彩票号码查询匹配小工具 · 交互原型 V0.5</title>
+  <link rel="stylesheet" href="css/style.css?v=10">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -23,7 +23,7 @@
 
 <div class="app">
   <header class="topbar">
-    <div class="brand"><span class="logo">彩</span>彩票号码查询匹配小工具<span class="ver">V0.4 · 原型</span></div>
+    <div class="brand"><span class="logo">彩</span>彩票号码查询匹配小工具<span class="ver">V0.5 · 原型</span></div>
     <div class="top-sep"></div>
     <div class="top-nav">
       <span data-page="dashboard" class="on">工作台</span>
@@ -153,6 +153,18 @@
       <div class="page-head">
         <div><div class="crumb">数据与查询 / <b>开奖数据</b></div><div class="page-title">开奖数据</div><div class="page-desc">维护各彩种各期开奖号码。期号可选「系统选择」（先月份后期号，按开奖周期推算）或「手工输入」；选中本地已有期号后开奖号自动回填</div></div>
       </div>
+      <div class="fetchbar">
+        <div class="fetchbar-t">联网获取官方开奖结果 <span class="meta">原型仅展示设计 · 正式版由本机后端抓取</span></div>
+        <div class="form-row">
+          <button class="btn btn-p" onclick="protoFetchCurrent()">获取本期开奖结果</button>
+          <span class="meta">同步最近</span>
+          <select class="inp" id="fetchCount"><option>5</option><option selected>10</option><option>30</option><option>50</option><option>100</option></select>
+          <button class="btn" onclick="protoFetchRecent()">期</button>
+          <button class="btn" onclick="protoCheckSources()">检测数据源</button>
+        </div>
+        <div class="hint">正式版由 Node 后端请求中国福彩网 / 中国体彩网官网前端 JSON 接口，读取该彩种该期的<b>正式开奖号码</b>，校验后写入本机 Oracle 并自动回填下方号码球。体彩接口不支持按期号过滤，按期抓取会在官方最近 100 期中定位。期号格式：双色球/福彩3D 为 7 位（2026145），大乐透/排列三为 5 位（26146）。</div>
+        <div class="draw-hint empty" id="fetchHint">原型不联网，点击上方按钮可查看正式版的抓取行为与数据源说明。</div>
+      </div>
       <div class="card">
         <div class="card-h"><div class="card-t" id="drawFormTitle">添加开奖数据</div></div>
         <div class="row">
@@ -257,6 +269,18 @@
         </div>
       </div>
       <div class="card">
+        <div class="card-h"><div class="card-t">开奖数据源（联网抓取设计）</div><div class="card-sub">正式版实现</div></div>
+        <div class="src-card"><div><b>中国福彩网</b> <span class="badge b-src">CWL</span>
+          <div class="meta">覆盖：双色球 / 福彩3D</div>
+          <div class="meta">官网前端 JSON 接口 findDrawNotice，需 Referer，支持按期号精确查询</div>
+          <div class="meta mono">cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice</div></div></div>
+        <div class="src-card"><div><b>中国体彩网</b> <span class="badge b-src">SPORTTERY</span>
+          <div class="meta">覆盖：超级大乐透 / 排列三</div>
+          <div class="meta">官网前端 JSON 接口 getHistoryPageListV1.qry，需 Referer，按期号在最近页结果中定位</div>
+          <div class="meta mono">webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry</div></div></div>
+        <div class="alert a-warn" style="margin-top:10px">上述为官网前端内部 JSON 接口，非开放 API，无 SLA/版本承诺；仅限个人本机、用户手动触发的低频查询，禁止后台定时抓取与批量归档。抓取结果写入 T_DRAW（含来源/开奖日期/抓取时间），每次动作记入 T_FETCH_LOG。</div>
+      </div>
+      <div class="card">
         <div class="card-h"><div class="card-t">免责声明</div></div>
         <div class="alert a-warn">本工具仅供个人号码记录与辅助核对，<b>不核验彩票真伪、不兑奖、不涉及资金</b>。所有匹配结果仅供参考，最终以彩票发行机构官方信息及实体票兑奖结果为准。</div>
       </div>
@@ -275,6 +299,6 @@
 <script src="data/seed.js?v=7"></script>
 <script src="js/store.js?v=7"></script>
 <script src="js/engine.js?v=7"></script>
-<script src="js/app.js?v=8"></script>
+<script src="js/app.js?v=10"></script>
 </body>
 </html>

@@ -1,82 +1,149 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+/**
+ * 正式版前端 · 按 PC 端原型 prototype/index.html + js/app.js 1:1 生成
+ * 布局、页面元素、交互、浅粉喜庆配色、号码球规则均与原型一致；
+ * 唯一差别：数据层由 localStorage 改为本机 Oracle（经 /api），并新增联网抓取官方开奖结果。
+ */
+import { ref, reactive, computed, onMounted } from 'vue';
 import { api } from './api/index.js';
-import { GAMES, match, fmtNums, prizeText, decodeCode, periodsInRange } from '../../shared/engine.js';
+import { GAMES, match, fmtNums, decodeCode, periodsInRange } from '../../shared/engine.js';
 import Balls from './components/Balls.vue';
 
-const page = ref('dashboard');
 const games = GAMES;
-const tickets = ref([]);
-const draws = ref([]);
-const queries = ref([]);
-const scans = ref([]);
-const stats = ref(null);
+const page = ref('dashboard');
+const DB = reactive({ tickets: [], draws: [], queries: [], scans: [] });
 const error = ref('');
 const modal = ref(null);
 
-/* 侧栏分组与页面标题：对齐 PC 原型 */
 const NAV = [
-  { group: '工作台', items: [{ k: 'dashboard', t: '总览', ic: 'M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z' }] },
-  { group: '我的彩票', items: [
-    { k: 'scan', t: '扫码识票', ic: 'M4 4h4v4H4zM16 4h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4zM9 6h6M6 9v6M18 9v6M9 18h6' },
-    { k: 'entry', t: '号码录入', ic: 'M12 3v18M3 12h18' }
-  ] },
-  { group: '数据与查询', items: [
-    { k: 'draws', t: '开奖数据', ic: 'M4 5h16v14H4zM4 9h16M8 5v14' },
-    { k: 'tickets', t: '历次录入', ic: 'M4 4h16v4H4zM4 10h16v4H4zM4 16h16v4H4z' },
-    { k: 'queries', t: '查询结果', ic: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM15 15l5 5' }
-  ] },
-  { group: '分析与设置', items: [
-    { k: 'stats', t: '统计报表', ic: 'M4 20V10M10 20V4M16 20v-7' },
-    { k: 'system', t: '设置与备份', ic: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3' }
-  ] }
+  { group: '工作台', items: [{ k: 'dashboard', t: '总览', ic: 'i-dash' }] },
+  { group: '我的彩票', items: [{ k: 'scan', t: '扫码识票', ic: 'i-scan' }, { k: 'entry', t: '号码录入', ic: 'i-in' }] },
+  { group: '数据与查询', items: [{ k: 'draws', t: '开奖数据', ic: 'i-grid' }, { k: 'tickets', t: '历次录入', ic: 'i-db' }, { k: 'queries', t: '查询结果', ic: 'i-search' }] },
+  { group: '分析与设置', items: [{ k: 'stats', t: '统计报表', ic: 'i-chart' }, { k: 'system', t: '设置与备份', ic: 'i-gear' }] }
 ];
+const TOP_NAV = [{ k: 'dashboard', t: '工作台' }, { k: 'scan', t: '扫码识票' }, { k: 'entry', t: '号码录入' }];
 const TITLES = { dashboard: '总览', scan: '扫码识票', entry: '号码录入', draws: '开奖数据', tickets: '历次录入', queries: '查询结果', stats: '统计报表', system: '设置与备份' };
 const CRUMB = { dashboard: '工作台', scan: '我的彩票', entry: '我的彩票', draws: '数据与查询', tickets: '数据与查询', queries: '数据与查询', stats: '分析与设置', system: '分析与设置' };
+const PAGE_DESC = {
+  dashboard: '录入我买的号码，与同期开奖号码比对，留存历次记录 —— 结果仅供参考，以官方公布为准',
+  scan: '扫描票面码记录票号留痕。官方未公开编码规则，解码不出投注号码，号码仍需手动点选录入',
+  entry: '点选我的号码，保存为一张票；若该期开奖数据已录入，可直接匹配',
+  draws: '维护各彩种各期开奖号码。期号可选「系统选择」（先月份后期号，按开奖周期推算）或「手工输入」；选中本地已有期号后开奖号自动回填',
+  tickets: '历次输入的号码记录，点「查询」就地展开这张票的号码与开奖号对照；中选球实心显示、未中球半透明',
+  queries: '每次匹配的结果留痕，我的号码与开奖号并列展示；中选球实心、未中球半透明。同一张票多次查询保留多条',
+  stats: '累计录入、中奖次数、固定奖金与彩种分布',
+  system: '数据备份、开奖数据源与正式版 Oracle 说明'
+};
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function gameName(g) { return GAMES[g] ? GAMES[g].name : g; }
+function ptext(p) { return p && p !== 0 ? (typeof p === 'number' ? '¥' + p : '浮动') : '—'; }
+function nowStr() { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); }
+function ballRange(cfg) { const out = []; for (let i = cfg.min; i <= cfg.max; i++) out.push(i); return out; }
+/** 与原型 renderBalls 一致：号码多的前区折成三行 grid */
+function ballGridStyle(cfg) {
+  const total = cfg.max - cfg.min + 1;
+  return total > 20 ? { display: 'grid', gridTemplateColumns: `repeat(${Math.ceil(total / 3)},30px)` } : { display: 'flex' };
+}
+function go(p) { page.value = p; }
+function openModal(title, body) { modal.value = { title, body }; }
 
 async function loadAll() {
   try {
     error.value = '';
-    const [t, d, q, s, sc] = await Promise.all([
-      api.tickets(), api.draws(), api.queries(), api.stats(), api.scans()
-    ]);
-    tickets.value = t; draws.value = d; queries.value = q; stats.value = s; scans.value = sc;
+    const [t, d, q, s] = await Promise.all([api.tickets(), api.draws(), api.queries(), api.scans()]);
+    DB.tickets = t; DB.draws = d; DB.queries = q; DB.scans = s;
   } catch (e) { error.value = e.message; }
 }
-onMounted(loadAll);
+const getDraw = (g, p) => DB.draws.find(d => d.gameCode === g && d.period === p);
+const getTicket = id => DB.tickets.find(t => t.id === id);
+const lastQuery = tid => DB.queries.find(q => q.ticketId === tid);
 
-function go(p) { page.value = p; }
-function gameName(code) { return games[code]?.name || code; }
-function showModal(title, body) { modal.value = { title, body }; }
-function ballRange(cfg) { const out = []; for (let i = cfg.min; i <= cfg.max; i++) out.push(i); return out; }
+/* ---------- 工作台 ---------- */
+const wins = computed(() => DB.queries.filter(q => q.prize && q.prize !== 0).length);
+const cash = computed(() => DB.queries.reduce((s, q) => s + (typeof q.prize === 'number' ? q.prize : 0), 0));
+const kpis = computed(() => [
+  { c: 'c1', lb: '累计录入票数', num: DB.tickets.length, sub: '张票已保存', ic: 'i-db' },
+  { c: 'c2', lb: '查询次数', num: DB.queries.length, sub: '次匹配留痕', ic: 'i-search' },
+  { c: 'c3', lb: '中奖票数', num: wins.value, sub: '次命中奖级', ic: 'i-check' },
+  { c: 'c4', lb: '已中固定奖金', num: '¥' + cash.value, sub: '不含浮动奖', ic: 'i-chart' }
+]);
+const flowSteps = [['① 选彩种录号码', '点选/扫码解码'], ['② 保存为一张票', '录入即留痕'], ['③ 匹配开奖号', '按奖级规则'], ['④ 查看历次结果', '可多次查询']];
+const recentTickets = computed(() => DB.tickets.slice(0, 5).map(t => ({
+  game: gameName(t.gameCode), period: t.period,
+  nums: fmtNums(t.numbers.front) + (t.numbers.back && t.numbers.back.length ? ' / ' + fmtNums(t.numbers.back) : ''),
+  q: lastQuery(t.id), createdAt: t.createdAt
+})));
+const quicks = [
+  { ic: 'i-scan', t: '扫码识票', s: '记录票号留痕', p: 'scan' },
+  { ic: 'i-in', t: '号码录入', s: '点选号码并保存', p: 'entry' },
+  { ic: 'i-grid', t: '开奖数据', s: '联网获取/维护开奖号', p: 'draws' },
+  { ic: 'i-chart', t: '统计报表', s: '中奖概览', p: 'stats' }
+];
 
-/* ---------- 号码录入（对齐原型：彩种 tab / 金额 / 说明卡 / 就地结果） ---------- */
-const entry = ref({ game: 'ssq', period: '', amount: '2', front: [], back: [] });
-const entryResult = ref(null);
-const cfgFront = computed(() => games[entry.value.game]?.front || {});
-const cfgBack = computed(() => games[entry.value.game]?.back || null);
-function pickGame(k) {
-  entry.value.game = k; entry.value.front = []; entry.value.back = []; entry.value.period = ''; entryResult.value = null;
+/* ---------- 扫码识票 ---------- */
+const DEMO_CODES = [
+  { label: '体彩序列号(40位)', code: '1234567890123456789012345678901234567890' },
+  { label: '福彩特征码', code: 'FC2024150001234567890123' },
+  { label: '即开票物流码', code: '0690123456789012' },
+  { label: 'Code128示例', code: 'A1B2C3D4E5' },
+  { label: '未知码串', code: 'abc-xyz-123' }
+];
+const scanInput = ref(''), scanDecodeResult = ref(null), cam = ref(null);
+async function doScan() {
+  try {
+    const d = await api.decode(scanInput.value);
+    if (!d.ok) { openModal('解析失败', `<p>${esc(d.msg)}</p>`); return; }
+    scanDecodeResult.value = d;
+    await api.addScan({ rawCode: d.code, codeType: d.codeType, decodedType: d.decodedType, decodedText: d.code });
+    DB.scans = await api.scans();
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
-function toggleNum(arr, n, cfg) {
-  const i = arr.indexOf(n);
+function fillDemo(i) { scanInput.value = DEMO_CODES[i].code; doScan(); }
+function openCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    openModal('不支持', '当前浏览器不支持摄像头调用，请使用 Chrome/Edge，或直接用扫码枪/粘贴码串。'); return;
+  }
+  const v = cam.value; v.style.display = 'block';
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(s => {
+    v.srcObject = s;
+    if ('BarcodeDetector' in window) {
+      const bd = new BarcodeDetector();
+      const tick = () => {
+        if (v.readyState >= 2) {
+          bd.detect(v).then(codes => {
+            if (codes.length) { scanInput.value = codes[0].rawValue; doScan(); s.getTracks().forEach(t => t.stop()); v.style.display = 'none'; }
+            else requestAnimationFrame(tick);
+          }).catch(() => requestAnimationFrame(tick));
+        } else requestAnimationFrame(tick);
+      };
+      tick();
+    } else openModal('摄像头已开启', '当前浏览器不支持 BarcodeDetector 自动识别，请手动抄录码串粘贴到输入框，或使用扫码枪。');
+  }).catch(() => openModal('无法访问摄像头', '请检查摄像头权限，或直接使用扫码枪/粘贴码串。'));
+}
+
+/* ---------- 号码录入 ---------- */
+const entry = reactive({ game: 'ssq', period: '', amount: '2', front: [], back: [] });
+const entryResult = ref(null);
+const cfgFront = computed(() => GAMES[entry.game].front);
+const cfgBack = computed(() => GAMES[entry.game].back || null);
+function toggleNum(arr, v, cfg) {
+  const i = arr.indexOf(v);
   if (i >= 0) arr.splice(i, 1);
-  else if (arr.length < cfg.n) arr.push(n);
-  else { showModal('超出数量', `<p>${cfg.label}最多选 ${cfg.n} 个。</p>`); return; }
+  else if (arr.length < cfg.n) arr.push(v);
+  else { openModal('超出数量', `<p>${esc(cfg.label)}最多选 ${cfg.n} 个。</p>`); return; }
   arr.sort((a, b) => a - b);
 }
-function pickFront(n) { toggleNum(entry.value.front, n, cfgFront.value); entryResult.value = null; }
-function pickBack(n) { if (cfgBack.value) { toggleNum(entry.value.back, n, cfgBack.value); entryResult.value = null; } }
-function clearEntry() {
-  entry.value.front = []; entry.value.back = []; entry.value.period = ''; entry.value.amount = '2'; entryResult.value = null;
-}
+function pickGame(k) { entry.game = k; entry.front = []; entry.back = []; entry.period = ''; entryResult.value = null; }
+function selFront(v) { toggleNum(entry.front, v, cfgFront.value); entryResult.value = null; }
+function selBack(v) { if (cfgBack.value) { toggleNum(entry.back, v, cfgBack.value); entryResult.value = null; } }
+function clearEntry() { entry.front = []; entry.back = []; entry.period = ''; entry.amount = '2'; entryResult.value = null; }
 const pickedHint = computed(() => {
-  const e = entry.value, g = games[e.game];
-  return '已选：' + g.front.label + ' ' + (e.front.length ? fmtNums(e.front) : '—') +
-    (g.back ? ' ｜ ' + g.back.label + ' ' + (e.back.length ? fmtNums(e.back) : '—') : '');
+  const g = GAMES[entry.game];
+  return '已选：' + g.front.label + ' ' + (entry.front.length ? fmtNums(entry.front) : '—') + (g.back ? ' ｜ ' + g.back.label + ' ' + (entry.back.length ? fmtNums(entry.back) : '—') : '');
 });
 const gameInfo = computed(() => {
-  const g = games[entry.value.game];
+  const g = GAMES[entry.game];
   return {
     structure: g.front.label + ' ' + g.front.n + ' 个' + (g.back ? ' + ' + g.back.label + ' ' + g.back.n + ' 个' : ''),
     range: g.front.min + '–' + g.front.max + (g.back ? ' / ' + g.back.min + '–' + g.back.max : ''),
@@ -84,31 +151,36 @@ const gameInfo = computed(() => {
   };
 });
 function readEntry() {
-  const e = entry.value, g = games[e.game];
-  if (!e.period.trim()) { showModal('提示', '<p>请填写期号</p>'); return null; }
-  if (e.front.length !== g.front.n) { showModal('提示', `<p>${g.front.label}需选 ${g.front.n} 个，当前 ${e.front.length} 个</p>`); return null; }
-  if (g.back && e.back.length !== g.back.n) { showModal('提示', `<p>${g.back.label}需选 ${g.back.n} 个，当前 ${e.back.length} 个</p>`); return null; }
-  return { gameCode: e.game, period: e.period.trim(), numbers: { front: [...e.front], back: [...e.back] }, amount: Number(e.amount) || 0, inputType: '手动' };
+  const g = GAMES[entry.game];
+  if (!String(entry.period).trim()) { openModal('提示', '请填写期号'); return null; }
+  if (entry.front.length !== g.front.n) { openModal('提示', `${esc(g.front.label)}需选 ${g.front.n} 个，当前 ${entry.front.length} 个`); return null; }
+  if (g.back && entry.back.length !== g.back.n) { openModal('提示', `${esc(g.back.label)}需选 ${g.back.n} 个，当前 ${entry.back.length} 个`); return null; }
+  return { period: String(entry.period).trim(), amount: entry.amount };
 }
-async function saveTicket(doQuery) {
-  const t = readEntry(); if (!t) return;
+function makeTicket(v) {
+  return { gameCode: entry.game, period: v.period, numbers: { front: [...entry.front], back: [...entry.back] }, amount: v.amount, inputType: '手动' };
+}
+async function saveTicket() {
+  const v = readEntry(); if (!v) return;
+  try { await api.addTicket(makeTicket(v)); openModal('已保存', '<p>号码已保存到「历次录入」。</p>'); clearEntry(); await loadAll(); }
+  catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+async function saveAndQuery() {
+  const v = readEntry(); if (!v) return;
   try {
-    const saved = await api.addTicket(t);
-    if (doQuery) {
-      const r = await api.query(saved.id);
-      if (r.matched) {
-        entryResult.value = { m: r.result, draw: r.result.drawNumbers, at: new Date().toLocaleString('zh-CN', { hour12: false }) };
-      } else showModal('暂无开奖数据', '<p>该期开奖数据尚未录入，请先到「开奖数据」页添加，再回来查询。</p>');
-    } else showModal('已保存', '<p>号码已保存到「历次录入」。</p>');
-    clearEntry();
+    const d = await api.getDraw(entry.game, v.period);
+    if (!d) { openModal('暂无开奖数据', '<p>该期开奖数据尚未录入，请先到「开奖数据」页联网获取或添加，再回来查询。</p>'); return; }
+    const saved = await api.addTicket(makeTicket(v));
+    const r = await api.query(saved.id);
+    entryResult.value = { m: r.result, draw: d.numbers, at: nowStr() };
     await loadAll();
-  } catch (e) { showModal('错误', `<p>${e.message}</p>`); }
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 
 /* ---------- 开奖数据（对齐原型：双模式 / 月份→期号 / 本周期号 / 提示条） ---------- */
-const drawForm = ref({ game: 'ssq', period: '', front: [], back: [], periodMode: 'auto', month: '', editId: null });
-const drawCfgFront = computed(() => games[drawForm.value.game]?.front || {});
-const drawCfgBack = computed(() => games[drawForm.value.game]?.back || null);
+const drawForm = reactive({ game: 'ssq', period: '', front: [], back: [], periodMode: 'auto', month: '', editId: null });
+const drawCfgFront = computed(() => GAMES[drawForm.game].front);
+const drawCfgBack = computed(() => GAMES[drawForm.game].back || null);
 const drawMonths = (() => {
   const now = new Date(), out = [];
   for (let i = 0; i < 3; i++) {
@@ -117,131 +189,172 @@ const drawMonths = (() => {
   }
   return out;
 })();
-if (!drawForm.value.month) drawForm.value.month = drawMonths[0].key;
+drawForm.month = drawMonths[0].key;
 const monthPeriods = computed(() => {
-  const x = drawMonths.find(m => m.key === drawForm.value.month) || drawMonths[0];
-  return periodsInRange(drawForm.value.game, new Date(x.y, x.m - 1, 1), new Date(x.y, x.m, 0));
+  const x = drawMonths.find(m => m.key === drawForm.month) || drawMonths[0];
+  return periodsInRange(drawForm.game, new Date(x.y, x.m - 1, 1), new Date(x.y, x.m, 0));
 });
 const weekPeriods = computed(() => {
   const now = new Date(); now.setHours(0, 0, 0, 0);
   const wd = (now.getDay() + 6) % 7;
   const mon = new Date(now.getTime() - wd * 864e5);
   const sun = new Date(mon.getTime() + 6 * 864e5);
-  return periodsInRange(drawForm.value.game, mon, sun);
+  return periodsInRange(drawForm.game, mon, sun);
 });
-const drawFormTitle = computed(() => drawForm.value.editId ? '编辑开奖数据' : '添加开奖数据');
+const drawFormTitle = computed(() => drawForm.editId ? '编辑开奖数据' : '添加开奖数据');
 const drawHint = computed(() => {
-  const p = drawForm.value.period.trim();
-  if (drawForm.value.editId) return { cls: 'loaded', text: '已找到本地开奖数据，号码已回填（选中态）。可直接修改后保存。' };
-  if (p) return { cls: '', text: `本地暂无「${p}」的开奖数据。本工具不联网抓取开奖结果，请在下方点选号码后保存；接入开奖数据源后即可自动显示并回填。` };
-  return { cls: 'empty', text: '请先选择或输入期号，再点选开奖号码。' };
+  const p = String(drawForm.period).trim();
+  if (drawForm.editId) return { cls: 'loaded', text: '已找到本地开奖数据，号码已回填（选中态）。可直接修改后保存。' };
+  if (p) return { cls: '', text: `本地暂无「${p}」的开奖数据。点击上方「获取本期开奖结果」联网抓取官方号码并自动回填，或在下方点选号码后保存。` };
+  return { cls: 'empty', text: '请先选择或输入期号，再联网获取或点选开奖号码。' };
 });
-function pickDrawFront(n) { toggleNum(drawForm.value.front, n, drawCfgFront.value); }
-function pickDrawBack(n) { if (drawCfgBack.value) toggleNum(drawForm.value.back, n, drawCfgBack.value); }
 function onDrawPeriodInput() {
-  const e = drawForm.value, p = e.period.trim();
-  const d = p ? draws.value.find(x => x.gameCode === e.game && x.period === p) : null;
-  e.editId = d ? d.id : null;
-  e.front = d ? [...d.numbers.front] : [];
-  e.back = d ? [...(d.numbers.back || [])] : [];
+  const p = String(drawForm.period).trim();
+  const d = p ? getDraw(drawForm.game, p) : null;
+  drawForm.editId = d ? d.id : null;
+  drawForm.front = d ? [...d.numbers.front] : [];
+  drawForm.back = d ? [...(d.numbers.back || [])] : [];
 }
-function setPeriodInput(p) { drawForm.value.period = p; onDrawPeriodInput(); }
+function setPeriodInput(p) { drawForm.period = p; }
 function setPeriodMode(mode) {
-  drawForm.value.periodMode = mode;
-  if (mode === 'auto' && monthPeriods.value.length && monthPeriods.value.indexOf(drawForm.value.period) < 0) setPeriodInput('');
+  drawForm.periodMode = mode;
+  if (mode === 'auto' && monthPeriods.value.length && monthPeriods.value.indexOf(drawForm.period) < 0) setPeriodInput('');
+  onDrawPeriodInput();
 }
-function onDrawMonthChange() { setPeriodInput(''); }
-function pickDrawPeriod(p) { setPeriodInput(p); }
-function drawGameChange() { const e = drawForm.value; e.front = []; e.back = []; e.editId = null; setPeriodInput(''); }
-function resetDrawForm() { const e = drawForm.value; e.front = []; e.back = []; e.editId = null; setPeriodInput(''); }
+function onDrawMonthChange() { setPeriodInput(''); onDrawPeriodInput(); }
+function pickDrawPeriod(p) { setPeriodInput(p); onDrawPeriodInput(); }
+function drawGameChange() { drawForm.front = []; drawForm.back = []; drawForm.editId = null; setPeriodInput(''); }
+function selDrawFront(v) { toggleNum(drawForm.front, v, drawCfgFront.value); }
+function selDrawBack(v) { if (drawCfgBack.value) toggleNum(drawForm.back, v, drawCfgBack.value); }
+function resetDrawForm() { drawForm.front = []; drawForm.back = []; drawForm.editId = null; setPeriodInput(''); }
 async function saveDraw() {
-  const e = drawForm.value, g = games[e.game], p = e.period.trim();
-  if (!p) { showModal('提示', '<p>请填写期号</p>'); return; }
-  if (e.front.length !== g.front.n) { showModal('提示', `<p>${g.front.label}需 ${g.front.n} 个</p>`); return; }
-  if (g.back && e.back.length !== g.back.n) { showModal('提示', `<p>${g.back.label}需 ${g.back.n} 个</p>`); return; }
-  if (draws.value.find(d => d.gameCode === e.game && d.period === p && d.id !== e.editId)) {
-    showModal('提示', '<p>该彩种该期已有开奖数据，请直接编辑</p>'); return;
-  }
+  const g = GAMES[drawForm.game], p = String(drawForm.period).trim();
+  if (!p) { openModal('提示', '请填写期号'); return; }
+  if (drawForm.front.length !== g.front.n) { openModal('提示', `${esc(g.front.label)}需 ${g.front.n} 个`); return; }
+  if (g.back && drawForm.back.length !== g.back.n) { openModal('提示', `${esc(g.back.label)}需 ${g.back.n} 个`); return; }
+  if (DB.draws.find(d => d.gameCode === drawForm.game && d.period === p && d.id !== drawForm.editId)) { openModal('提示', '该彩种该期已有开奖数据，请直接编辑'); return; }
   try {
-    await api.saveDraw({ id: e.editId || undefined, gameCode: e.game, period: p, numbers: { front: e.front, back: e.back } });
+    await api.saveDraw({ id: drawForm.editId || undefined, gameCode: drawForm.game, period: p, numbers: { front: drawForm.front, back: drawForm.back } });
     resetDrawForm(); await loadAll();
-  } catch (er) { showModal('错误', `<p>${er.message}</p>`); }
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 function editDraw(d) {
-  const e = drawForm.value; e.game = d.gameCode;
-  const now = new Date(), start = new Date(now.getFullYear(), now.getMonth() - 2, 1), end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-  if (e.periodMode === 'auto' && periodsInRange(d.gameCode, start, end).indexOf(d.period) < 0) e.periodMode = 'manual';
-  e.editId = d.id; e.period = d.period; e.front = [...d.numbers.front]; e.back = [...(d.numbers.back || [])];
+  drawForm.editId = d.id; drawForm.game = d.gameCode;
+  if (drawForm.periodMode === 'auto') {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth() - 2, 1), end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    if (periodsInRange(d.gameCode, start, end).indexOf(d.period) < 0) drawForm.periodMode = 'manual';
+  }
+  setPeriodInput(d.period);
+  drawForm.front = [...d.numbers.front]; drawForm.back = [...(d.numbers.back || [])];
 }
-async function delDraw(d) { if (!confirm('删除这条开奖数据？')) return; try { await api.delDraw(d.id); await loadAll(); } catch (e) { showModal('错误', `<p>${e.message}</p>`); } }
+async function delDraw(d) {
+  if (!confirm('删除这条开奖数据？')) return;
+  try { await api.delDraw(d.id); await loadAll(); } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+
+/* ---------- 联网抓取（正式版新增能力） ---------- */
+const fetching = ref(false), fetchNotice = ref(null), fetchCount = ref('10');
+const sourceMeta = ref(null), sourceStatus = ref([]), fetchLogs = ref([]);
+async function loadFetchMeta() {
+  try {
+    sourceMeta.value = await api.fetchSources();
+    const l = await api.fetchLogs(50); fetchLogs.value = l.logs || [];
+  } catch (e) { /* 数据源元数据失败不影响主流程 */ }
+}
+function notice(cls, text) { fetchNotice.value = { cls, text }; }
+async function refreshAfterFetch() { await loadAll(); await loadFetchMeta(); onDrawPeriodInput(); }
+async function fetchCurrentPeriod() {
+  const p = String(drawForm.period).trim();
+  if (!p) { notice('', '请先选择或输入期号，再点击「获取本期开奖结果」。'); return; }
+  fetching.value = true; notice('', `正在联网获取 ${GAMES[drawForm.game].name} 第 ${p} 期官方开奖结果…`);
+  try {
+    const r = await api.fetchPeriod(drawForm.game, p);
+    if (r.ok) {
+      await refreshAfterFetch();
+      notice('loaded', `${r.message}（${r.draw.numbers.front.join(' ')}${r.draw.numbers.back?.length ? ' / ' + r.draw.numbers.back.join(' ') : ''}），已自动回填下方号码球。`);
+    } else notice('', r.message);
+  } catch (e) { notice('', '抓取失败：' + e.message); }
+  finally { fetching.value = false; }
+}
+async function fetchRecentDraws() {
+  fetching.value = true; notice('', `正在同步 ${GAMES[drawForm.game].name} 最近 ${fetchCount.value} 期官方开奖结果…`);
+  try {
+    const r = await api.fetchRecent(drawForm.game, Number(fetchCount.value));
+    if (r.ok) { await refreshAfterFetch(); notice('loaded', `${r.message}：${(r.periods || []).slice(0, 8).join('、')}${(r.periods || []).length > 8 ? ' …' : ''}`); }
+    else notice('', r.message);
+  } catch (e) { notice('', '同步失败：' + e.message); }
+  finally { fetching.value = false; }
+}
+async function checkSources() {
+  try {
+    const r = await api.fetchCheck(); sourceStatus.value = r.results || [];
+    await loadFetchMeta();
+    notice(sourceStatus.value.every(x => x.ok) ? 'loaded' : '', '数据源检测：' + sourceStatus.value.map(x => `${x.name} ${x.ok ? '可用' : '不可用'}${x.ok && x.sample ? '（官方最新期号 ' + x.sample + '）' : ''}`).join('；'));
+  } catch (e) { notice('', '检测失败：' + e.message); }
+}
+function sourceName(id) { return (sourceMeta.value?.sources || []).find(s => s.id === id)?.name || id; }
 
 /* ---------- 历次录入 ---------- */
-const ticketFilter = ref({ game: '', period: '' });
-const expandedTicket = ref(null);
-const ticketResult = ref(null);
-const filteredTickets = computed(() => tickets.value.filter(t =>
-  (!ticketFilter.value.game || t.gameCode === ticketFilter.value.game) &&
-  (!ticketFilter.value.period || t.period.includes(ticketFilter.value.period.trim()))
+const filterGame = ref(''), filterPeriod = ref('');
+const expandedTicketId = ref(null);
+const filteredTickets = computed(() => DB.tickets.filter(t =>
+  (!filterGame.value || t.gameCode === filterGame.value) && (!filterPeriod.value || t.period.indexOf(filterPeriod.value.trim()) >= 0)
 ));
-function lastQuery(tid) { return queries.value.find(q => q.ticketId === tid); }
+const ticketDetail = computed(() => {
+  const t = getTicket(expandedTicketId.value); const last = lastQuery(expandedTicketId.value);
+  if (!t || !last) return null;
+  const m = match(t, { numbers: last.drawNumbers });
+  return { t, last, hitF: m.hitF, hitB: m.hitB };
+});
 async function requery(t) {
   try {
     const r = await api.query(t.id);
-    if (!r.matched) return showModal('暂无数据', '<p>该期开奖数据尚未录入。</p>');
-    expandedTicket.value = t.id;
-    ticketResult.value = { ...r.result, ticket: r.ticket, draw: r.draw };
+    if (!r.matched) { openModal('暂无开奖数据', '<p>该期开奖数据尚未录入，请先到「开奖数据」页联网获取或添加。</p>'); return; }
     await loadAll();
-  } catch (e) { showModal('错误', `<p>${e.message}</p>`); }
+    expandedTicketId.value = t.id;
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 async function delTicket(t) {
-  if (!confirm('删除这张票？相关查询结果也会删除')) return;
-  await api.delTicket(t.id);
-  if (expandedTicket.value === t.id) { expandedTicket.value = null; ticketResult.value = null; }
-  await loadAll();
+  if (!confirm('删除这张票？相关查询结果也会一并删除')) return;
+  try {
+    await api.delTicket(t.id);
+    if (expandedTicketId.value === t.id) expandedTicketId.value = null;
+    await loadAll();
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 
 /* ---------- 查询结果 ---------- */
-function queryTicket(qid) { return tickets.value.find(t => t.id === qid); }
-function hitsFor(q) {
-  const t = queryTicket(q.ticketId);
-  if (!t) return { f: null, b: null };
-  const df = q.drawNumbers?.front || [], db = q.drawNumbers?.back || [];
-  return { f: t.numbers.front.map(x => df.includes(x)), b: (t.numbers.back || []).map(x => db.includes(x)) };
-}
-
-/* ---------- 扫码识票 ---------- */
-const scanInput = ref('');
-const scanRaw = ref('');
-const scanResult = ref(null);
-const demoCodes = [
-  { label: '体彩二代票序列号', code: '1234567890123456789012345678901234567890' },
-  { label: '福彩特征码', code: 'AB123456789012345' },
-  { label: '票号短码', code: '2024150000123' },
-  { label: '物流码', code: '0690123456789' }
-];
-async function doDecode() {
-  try { scanResult.value = await api.decode(scanInput.value); scanRaw.value = scanInput.value; }
-  catch (e) { showModal('错误', `<p>${e.message}</p>`); }
-}
-async function saveScan() {
-  if (!scanResult.value?.ok) return;
-  await api.addScan({ rawCode: scanRaw.value, codeType: scanResult.value.codeType, decodedType: scanResult.value.decodedType, decodedText: scanResult.value.code });
-  scanInput.value = ''; scanResult.value = null;
-  scans.value = await api.scans();
-  showModal('已留痕', '<p>扫码解码记录已存入 Oracle。</p>');
-}
+const queryRows = computed(() => DB.queries.map(q => {
+  const t = getTicket(q.ticketId);
+  const m = t ? match(t, { numbers: q.drawNumbers }) : { hitF: [], hitB: [] };
+  return { q, my: t ? t.numbers : { front: [], back: [] }, hitF: m.hitF, hitB: m.hitB };
+}));
 
 /* ---------- 统计 ---------- */
-const gameEntries = computed(() => stats.value ? Object.entries(stats.value.byGame || {}) : []);
-const prizeByGame = computed(() => {
-  const out = {};
-  queries.value.forEach(q => { const v = Number(q.prize); if (!isNaN(v) && v > 0) out[q.gameCode] = (out[q.gameCode] || 0) + v; });
-  return Object.entries(out);
+const amount = computed(() => DB.tickets.reduce((s, t) => s + (parseFloat(t.amount) || 0), 0));
+const statCards = computed(() => [
+  { c: 'c1', lb: '累计录入', num: DB.tickets.length, sub: '张票', ic: 'i-db' },
+  { c: 'c2', lb: '累计投入', num: '¥' + amount.value, sub: '元', ic: 'i-in' },
+  { c: 'c3', lb: '中奖次数', num: wins.value, sub: '次', ic: 'i-check' },
+  { c: 'c4', lb: '固定奖金', num: '¥' + cash.value, sub: '元（不含浮动）', ic: 'i-chart' }
+]);
+function bars(data) {
+  const max = Math.max(1, ...data.map(d => d.v));
+  return data.map(d => ({ k: d.k, v: d.v, w: (d.v / max * 100).toFixed(1) + '%' }));
+}
+const gameBars = computed(() => {
+  const by = {}; DB.tickets.forEach(t => { by[t.gameCode] = (by[t.gameCode] || 0) + 1; });
+  return bars(Object.keys(by).map(k => ({ k: gameName(k), v: by[k] })));
+});
+const prizeBars = computed(() => {
+  const by = {}; DB.queries.forEach(q => { if (typeof q.prize === 'number') by[q.gameCode] = (by[q.gameCode] || 0) + q.prize; });
+  return bars(Object.keys(by).map(k => ({ k: gameName(k), v: by[k] })));
 });
 
 /* ---------- 设置与备份 ---------- */
 function exportData() {
-  const payload = { exportedAt: new Date().toISOString(), source: 'cash-winning', tickets: tickets.value, draws: draws.value, queries: queries.value, scans: scans.value };
+  const payload = { exportedAt: new Date().toISOString(), source: 'cash-winning', tickets: DB.tickets, draws: DB.draws, queries: DB.queries, scans: DB.scans };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -253,353 +366,356 @@ async function importData(ev) {
   if (!confirm('导入备份将替换当前 Oracle 中的全部数据，确定继续？')) { ev.target.value = ''; return; }
   try {
     const data = JSON.parse(await f.text());
-    await api.importData(data);
-    await loadAll(); showModal('导入完成', '<p>备份已导入 Oracle。</p>');
-  } catch (e) { showModal('导入失败', `<p>${e.message}</p>`); }
+    await api.importData(data); await loadAll();
+    openModal('导入完成', '<p>备份已导入 Oracle。</p>');
+  } catch (e) { openModal('导入失败', `<p>${esc(e.message)}</p>`); }
   finally { ev.target.value = ''; }
 }
 async function clearAll() {
-  if (!confirm('将清空 Oracle 中本工具的全部数据（票、开奖、查询、扫码记录），确定？')) return;
-  try { await api.clearAll(); await loadAll(); showModal('已清空', '<p>全部数据已清空。</p>'); }
-  catch (e) { showModal('错误', `<p>${e.message}</p>`); }
+  if (!confirm('将清空 Oracle 中本工具的全部数据（票、开奖、查询、扫码、抓取日志），确定？')) return;
+  try { await api.clearAll(); await loadAll(); await loadFetchMeta(); openModal('已清空', '<p>全部数据已清空。</p>'); }
+  catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
+
+onMounted(async () => { await loadAll(); await loadFetchMeta(); });
 </script>
 
 <template>
-  <div class="layout">
-    <aside class="sidebar">
-      <div class="brand"><span class="logo">彩</span>号码查询</div>
-      <div v-for="g in NAV" :key="g.group" class="side-group">
-        <div class="side-group-title">{{ g.group }}</div>
-        <div v-for="it in g.items" :key="it.k" class="nav-item" :class="{active: page===it.k}" @click="go(it.k)">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path :d="it.ic"/></svg>
-          {{ it.t }}
-        </div>
-      </div>
-      <div class="side-foot">本地版 · Oracle 存储</div>
-    </aside>
+<div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-dash" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 16 16"><path d="M2 5.5V3.4A1.4 1.4 0 0 1 3.4 2h2.1M13.5 5.5V3.4A1.4 1.4 0 0 0 12.1 2H10M2 10.5v2.1A1.4 1.4 0 0 0 3.4 14h2.1M13.5 10.5v2.1a1.4 1.4 0 0 1-1.4 1.4H10M4 8h8"/></symbol>
+  <symbol id="i-in" viewBox="0 0 16 16"><path d="M8 2.2v8.2m0 0 2.9-2.9M8 10.4 5.1 7.5M2.2 13.2h11.6"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></symbol>
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.3 10.3 3 3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 16 16"><path d="M2 13.5h12M4 11V7M8 11V3.5M12 11V5.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5 6.2 11.5 13 4.5"/></symbol>
+  <symbol id="i-db" viewBox="0 0 16 16"><ellipse cx="8" cy="3.6" rx="5.5" ry="2"/><path d="M2.5 3.6v8.8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2V3.6M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M12.4 3.6 11 5M5 11l-1.4 1.4"/></symbol>
+  <symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v4M8 4.9v.1"/></symbol>
+</svg>
 
-    <main class="main">
-      <div class="topbar">
-        <div class="crumb">{{ CRUMB[page] }} / <b>{{ TITLES[page] }}</b></div>
-        <div class="env">● 数据已连接</div>
-      </div>
-      <div class="content">
-        <div v-if="error" class="alert a-warn">后端连接失败：{{ error }}。请确认服务已启动。</div>
+<div class="app">
+  <header class="topbar">
+    <div class="brand"><span class="logo">彩</span>彩票号码查询匹配小工具<span class="ver">正式版 · Oracle</span></div>
+    <div class="top-sep"></div>
+    <div class="top-nav">
+      <span v-for="n in TOP_NAV" :key="n.k" :data-page="n.k" :class="{on: page===n.k}" @click="go(n.k)">{{ n.t }}</span>
+    </div>
+    <div class="top-right">
+      <span class="env">本机服务</span>
+      <span class="org">数据存于本机 Oracle</span>
+      <span class="avatar">我</span>
+    </div>
+  </header>
 
-        <!-- 工作台 -->
-        <template v-if="page==='dashboard'">
-          <div class="page-title">总览</div>
-          <div class="page-desc">录入我买的号码，与同期开奖号码比对，看中没中、中多少，留存历次记录 —— 结果仅供参考，以官方公布为准</div>
-          <div class="kpis">
-            <div class="kpi"><div class="lb">累计录入</div><div class="num">{{ stats?.tickets ?? 0 }}</div><div class="sub">张票</div></div>
-            <div class="kpi"><div class="lb">累计投入</div><div class="num">¥{{ stats?.amount ?? 0 }}</div><div class="sub">元</div></div>
-            <div class="kpi"><div class="lb">中奖次数</div><div class="num">{{ stats?.wins ?? 0 }}</div><div class="sub">次</div></div>
-            <div class="kpi"><div class="lb">固定奖金</div><div class="num">¥{{ stats?.cash ?? 0 }}</div><div class="sub">元（不含浮动）</div></div>
-          </div>
-          <div class="card">
-            <div class="card-h"><div class="card-t">快捷入口</div></div>
-            <div class="chips">
-              <span class="chip" @click="go('entry')">号码录入</span>
-              <span class="chip" @click="go('scan')">扫码识票</span>
-              <span class="chip" @click="go('draws')">开奖数据</span>
-              <span class="chip" @click="go('queries')">查询结果</span>
-            </div>
-          </div>
-          <div class="alert a-info">提示：本工具只做号码查询与匹配，不兑奖、不涉及资金。所有号码请手动点选录入——彩票条码解不出投注号码。</div>
-        </template>
-
-        <!-- 号码录入 -->
-        <template v-if="page==='entry'">
-          <div class="page-title">号码录入</div>
-          <div class="page-desc">点选我的号码，保存为一张票；若该期开奖数据已录入，可直接匹配</div>
-          <div class="grid g21">
-            <div class="card">
-              <div class="card-h"><div class="card-t">选择彩种</div></div>
-              <div class="games">
-                <div v-for="(g,k) in games" :key="k" class="game" :class="{on:entry.game===k}" @click="pickGame(k)">{{ g.name }}</div>
-              </div>
-              <div class="row" style="margin-top:6px">
-                <div class="col"><label class="fl">期号</label><input class="inp" v-model="entry.period" placeholder="如 2024150"></div>
-                <div class="col"><label class="fl">金额（元）</label><input class="inp" v-model="entry.amount" type="number" min="0" step="1"></div>
-              </div>
-              <div style="margin-top:14px"><label class="fl">{{ cfgFront.label }}（选 {{ cfgFront.n }} 个）</label>
-                <div class="front-row">
-                  <div v-for="n in ballRange(cfgFront)" :key="n" class="ball" :class="[cfgFront.cls, entry.front.includes(n)?'sel':'', entryResult && entry.front.includes(n) && !entryResult.m.hitF[entry.front.indexOf(n)]?'miss':'']" @click="pickFront(n)">{{ n }}</div>
-                </div>
-              </div>
-              <div v-if="cfgBack" style="margin-top:10px"><label class="fl">{{ cfgBack.label }}（选 {{ cfgBack.n }} 个）</label>
-                <div class="balls">
-                  <div v-for="n in ballRange(cfgBack)" :key="n" class="ball" :class="[cfgBack.cls, entry.back.includes(n)?'sel':'', entryResult && entry.back.includes(n) && !entryResult.m.hitB[entry.back.indexOf(n)]?'miss':'']" @click="pickBack(n)">{{ n }}</div>
-                </div>
-              </div>
-              <div class="hint">{{ pickedHint }}</div>
-              <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
-                <button class="btn btn-p" @click="saveTicket(false)">保存这张票</button>
-                <button class="btn" @click="saveTicket(true)">保存并查询匹配</button>
-                <button class="btn" @click="clearEntry">清空</button>
-              </div>
-              <div v-if="entryResult" class="result" :class="{win:entryResult.m.prize && entryResult.m.prize!==0}">
-                <div class="meta">开奖号码：{{ fmtNums(entryResult.draw.front) }}<span v-if="entryResult.draw.back?.length"> / {{ fmtNums(entryResult.draw.back) }}</span></div>
-                <div style="margin-top:6px" class="meta">命中：{{ entryResult.m.hit }}</div>
-                <div class="lv">{{ entryResult.m.level }}</div>
-                <div class="amt">{{ prizeText(entryResult.m.prize) }}</div>
-                <div class="meta">查询时间 {{ entryResult.at }} · 仅供参考，以官方公布为准</div>
-              </div>
-            </div>
-            <div class="card">
-              <div class="card-h"><div class="card-t">录入说明</div></div>
-              <div class="kv">
-                <div class="k">号码构成</div><div class="v">{{ gameInfo.structure }}</div>
-                <div class="k">号码范围</div><div class="v">{{ gameInfo.range }}</div>
-                <div class="k">奖级规则</div><div class="v">{{ gameInfo.levels }}</div>
-              </div>
-              <div class="alert a-warn" style="margin-top:14px">扫码识票得到的是<b>票号</b>，不是投注号码。号码请手动点选录入，避免误判。</div>
-            </div>
-          </div>
-        </template>
-
-        <!-- 开奖数据 -->
-        <template v-if="page==='draws'">
-          <div class="page-title">开奖数据</div>
-          <div class="page-desc">维护各彩种各期开奖号码。期号可选「系统选择」（先月份后期号，按开奖周期推算）或「手工输入」；选中本地已有期号后开奖号自动回填</div>
-          <div class="card">
-            <div class="card-h"><div class="card-t">{{ drawFormTitle }}</div></div>
-            <div class="row">
-              <div class="col"><label class="fl">彩种</label>
-                <select class="inp" v-model="drawForm.game" @change="drawGameChange">
-                  <option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option>
-                </select>
-              </div>
-              <div class="col"><label class="fl">期号来源</label>
-                <div class="seg">
-                  <span :class="{on:drawForm.periodMode==='auto'}" @click="setPeriodMode('auto')">系统选择</span>
-                  <span :class="{on:drawForm.periodMode==='manual'}" @click="setPeriodMode('manual')">手工输入</span>
-                </div>
-              </div>
-            </div>
-            <div v-if="drawForm.periodMode==='auto'">
-              <div class="row" style="margin-top:10px">
-                <div class="col"><label class="fl">月份</label>
-                  <select class="inp" v-model="drawForm.month" @change="onDrawMonthChange">
-                    <option v-for="m in drawMonths" :key="m.key" :value="m.key">{{ m.label }}</option>
-                  </select>
-                </div>
-                <div class="col"><label class="fl">期号</label>
-                  <select class="inp" v-model="drawForm.period" @change="onDrawPeriodInput">
-                    <option value="">请选择期号</option>
-                    <option v-for="p in monthPeriods" :key="p" :value="p">{{ p }}</option>
-                  </select>
-                </div>
-              </div>
-              <div class="period-chips">
-                <span class="meta">本周开奖期号：</span>
-                <span v-for="p in weekPeriods" :key="p" class="chip" :class="{on:drawForm.period===p}" @click="pickDrawPeriod(p)">{{ p }}</span>
-                <span v-if="!weekPeriods.length" class="meta">本周该彩种无开奖期号</span>
-              </div>
-            </div>
-            <div v-else style="margin-top:10px">
-              <label class="fl">期号（自定义输入）</label>
-              <input class="inp" v-model="drawForm.period" placeholder="如 2024150" @input="onDrawPeriodInput">
-            </div>
-            <div class="draw-hint" :class="drawHint.cls">{{ drawHint.text }}</div>
-            <div style="margin-top:12px"><label class="fl">{{ drawCfgFront.label }}</label>
-              <div class="front-row">
-                <div v-for="n in ballRange(drawCfgFront)" :key="n" class="ball" :class="[drawCfgFront.cls, drawForm.front.includes(n)?'sel':'']" @click="pickDrawFront(n)">{{ n }}</div>
-              </div>
-            </div>
-            <div v-if="drawCfgBack" style="margin-top:8px"><label class="fl">{{ drawCfgBack.label }}</label>
-              <div class="balls">
-                <div v-for="n in ballRange(drawCfgBack)" :key="n" class="ball" :class="[drawCfgBack.cls, drawForm.back.includes(n)?'sel':'']" @click="pickDrawBack(n)">{{ n }}</div>
-              </div>
-            </div>
-            <div style="margin-top:12px;display:flex;gap:8px">
-              <button class="btn btn-p" @click="saveDraw">保存开奖数据</button>
-              <button class="btn" @click="resetDrawForm">清空</button>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-h"><div class="card-t">已存开奖数据</div><div class="card-sub">{{ draws.length }} 期</div></div>
-            <table>
-              <thead><tr><th>彩种</th><th>期号</th><th>开奖号码</th><th>录入时间</th><th>操作</th></tr></thead>
-              <tbody>
-                <tr v-for="d in draws" :key="d.id">
-                  <td>{{ gameName(d.gameCode) }}</td><td class="mono">{{ d.period }}</td>
-                  <td><Balls :game-code="d.gameCode" :nums="d.numbers.front" tight/><span v-if="d.numbers.back?.length"> <Balls :game-code="d.gameCode" :nums="d.numbers.back" which="back" tight/></span></td>
-                  <td class="meta">{{ d.createdAt }}</td>
-                  <td><button class="btn btn-sm" @click="editDraw(d)">编辑</button> <button class="btn btn-sm" @click="delDraw(d)">删除</button></td>
-                </tr>
-                <tr v-if="!draws.length"><td colspan="5" class="empty">暂无数据</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
-
-        <!-- 历次录入 -->
-        <template v-if="page==='tickets'">
-          <div class="page-title">历次录入</div>
-          <div class="page-desc">历次输入的号码记录，点「查询」就地展开这张票的号码与开奖号对照；中选球实心显示、未中球半透明</div>
-          <div class="card">
-            <div class="row">
-              <div class="col"><label class="fl">彩种筛选</label>
-                <select class="inp" v-model="ticketFilter.game"><option value="">全部彩种</option><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select>
-              </div>
-              <div class="col"><label class="fl">期号筛选</label><input class="inp" v-model="ticketFilter.period" placeholder="期号包含"></div>
-            </div>
-          </div>
-          <div class="card">
-            <table>
-              <thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>金额</th><th>录入时间</th><th>最近结果</th><th>操作</th></tr></thead>
-              <tbody>
-                <template v-for="t in filteredTickets" :key="t.id">
-                  <tr>
-                    <td>{{ gameName(t.gameCode) }}</td><td class="mono">{{ t.period }}</td>
-                    <td class="nums-cell"><Balls :game-code="t.gameCode" :nums="t.numbers.front" tight/><span v-if="t.numbers.back?.length"> <Balls :game-code="t.gameCode" :nums="t.numbers.back" which="back" tight/></span></td>
-                    <td>¥{{ t.amount }}</td><td class="meta">{{ t.createdAt }}</td>
-                    <td><span v-if="lastQuery(t.id)" class="badge" :class="lastQuery(t.id).level!=='未中奖'?'b-win':'b-gray'">{{ lastQuery(t.id).level }}</span><span v-else class="meta">未查询</span></td>
-                    <td><button class="btn btn-sm" @click="requery(t)">查询</button> <button class="btn btn-sm" @click="delTicket(t)">删除</button></td>
-                  </tr>
-                  <tr v-if="expandedTicket===t.id && ticketResult" class="detail-row">
-                    <td colspan="7">
-                      <div class="td-title">我的号码 <span class="meta">实心 = 中选 · 半透明 = 未中</span></div>
-                      <Balls :game-code="t.gameCode" :nums="t.numbers.front" :hits="ticketResult.hitF" tight/>
-                      <span v-if="t.numbers.back?.length"> <Balls :game-code="t.gameCode" :nums="t.numbers.back" which="back" :hits="ticketResult.hitB" tight/></span>
-                      <div class="td-title">开奖号码</div>
-                      <Balls :game-code="t.gameCode" :nums="ticketResult.drawNumbers.front" tight/>
-                      <span v-if="ticketResult.drawNumbers.back?.length"> <Balls :game-code="t.gameCode" :nums="ticketResult.drawNumbers.back" which="back" tight/></span>
-                      <div style="margin-top:8px">奖级：<b>{{ ticketResult.level }}</b> · 奖金：<b>{{ prizeText(ticketResult.prize) }}</b></div>
-                    </td>
-                  </tr>
-                </template>
-                <tr v-if="!filteredTickets.length"><td colspan="7" class="empty">暂无录入记录</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
-
-        <!-- 查询结果 -->
-        <template v-if="page==='queries'">
-          <div class="page-title">查询结果</div>
-          <div class="page-desc">每次匹配的结果留痕，我的号码与开奖号并列展示；中选球实心、未中球半透明。同一张票多次查询保留多条</div>
-          <div class="card">
-            <div class="card-h"><div class="card-t">结果列表</div><div class="card-sub"><span class="meta">实心 = 中选 · 半透明 = 未中</span> · {{ queries.length }} 条</div></div>
-            <table>
-              <thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>开奖号码</th><th>命中</th><th>奖级</th><th>奖金</th><th>查询时间</th></tr></thead>
-              <tbody>
-                <tr v-for="q in queries" :key="q.id">
-                  <td>{{ gameName(q.gameCode) }}</td><td class="mono">{{ q.period }}</td>
-                  <td class="nums-cell"><Balls v-if="queryTicket(q.ticketId)" :game-code="q.gameCode" :nums="queryTicket(q.ticketId).numbers.front" :hits="hitsFor(q).f" tight/></td>
-                  <td class="nums-cell"><Balls :game-code="q.gameCode" :nums="q.drawNumbers.front" tight/><span v-if="q.drawNumbers.back?.length"> <Balls :game-code="q.gameCode" :nums="q.drawNumbers.back" which="back" tight/></span></td>
-                  <td class="meta">{{ q.hit }}</td>
-                  <td><span class="badge" :class="q.level!=='未中奖'?'b-win':'b-gray'">{{ q.level }}</span></td>
-                  <td>{{ prizeText(q.prize) }}</td><td class="meta">{{ q.queriedAt }}</td>
-                </tr>
-                <tr v-if="!queries.length"><td colspan="8" class="empty">暂无查询记录</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </template>
-
-        <!-- 扫码识票 -->
-        <template v-if="page==='scan'">
-          <div class="page-title">扫码识票</div>
-          <div class="page-desc">扫描票面码记录票号留痕。官方未公开编码规则，解码不出投注号码，号码仍需手动点选录入</div>
-          <div class="alert a-warn">彩票条码/二维码编码规则官方未公开，解码只能得到<b>票号/序列号/特征码</b>，<b>不能直接解出投注号码</b>。号码请手动点选录入。</div>
-          <div class="card">
-            <div class="card-t" style="margin-bottom:12px">扫描或粘贴码串</div>
-            <div class="row">
-              <div class="col"><input class="inp" v-model="scanInput" placeholder="扫码枪扫描后回车，或粘贴码串" @keyup.enter="doDecode"></div>
-              <div style="display:flex;gap:8px"><button class="btn btn-p" @click="doDecode">解码</button></div>
-            </div>
-            <div style="margin-top:12px"><span class="meta">演示码：</span>
-              <div class="chips" style="margin-top:6px"><span v-for="d in demoCodes" :key="d.code" class="chip" @click="scanInput=d.code;doDecode()">{{ d.label }}</span></div>
-            </div>
-            <div v-if="scanResult" :class="scanResult.ok?'a-info':'a-warn'" class="alert" style="margin-top:14px">
-              <template v-if="scanResult.ok">码型：<b>{{ scanResult.codeType }}</b> · 判别：<b>{{ scanResult.decodedType }}</b> · {{ scanResult.note }}
-                <div style="margin-top:8px"><button class="btn btn-sm" @click="saveScan">保存留痕</button></div>
-              </template>
-              <template v-else>{{ scanResult.msg }}</template>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-h"><div class="card-t">识票记录</div><div class="card-sub">{{ scans.length }} 条</div></div>
-            <table><thead><tr><th>原始码串</th><th>码型</th><th>判别</th><th>时间</th></tr></thead>
-              <tbody><tr v-for="s in scans" :key="s.id"><td class="mono">{{ s.rawCode }}</td><td>{{ s.codeType }}</td><td>{{ s.decodedType }}</td><td class="meta">{{ s.scannedAt }}</td></tr>
-                <tr v-if="!scans.length"><td colspan="4" class="empty">暂无识票记录</td></tr></tbody>
-            </table>
-          </div>
-        </template>
-
-        <!-- 统计报表 -->
-        <template v-if="page==='stats'">
-          <div class="page-title">统计报表</div>
-          <div class="page-desc">累计录入、中奖次数、固定奖金与彩种分布</div>
-          <div class="kpis">
-            <div class="kpi"><div class="lb">累计录入</div><div class="num">{{ stats?.tickets ?? 0 }}</div><div class="sub">张票</div></div>
-            <div class="kpi"><div class="lb">累计投入</div><div class="num">¥{{ stats?.amount ?? 0 }}</div><div class="sub">元</div></div>
-            <div class="kpi"><div class="lb">中奖次数</div><div class="num">{{ stats?.wins ?? 0 }}</div><div class="sub">次</div></div>
-            <div class="kpi"><div class="lb">固定奖金</div><div class="num">¥{{ stats?.cash ?? 0 }}</div><div class="sub">元（不含浮动）</div></div>
-          </div>
-          <div class="grid g2">
-            <div class="card">
-              <div class="card-h"><div class="card-t">各彩种录入分布</div></div>
-              <div v-for="[code,count] in gameEntries" :key="code" style="margin-bottom:12px">
-                <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>{{ gameName(code) }}</span><b>{{ count }} 张</b></div>
-                <div class="stat-bar"><div :style="{width:(count/Math.max(stats?.tickets||1,1)*100)+'%'}"></div></div>
-              </div>
-              <div v-if="!gameEntries.length" class="empty">暂无数据</div>
-            </div>
-            <div class="card">
-              <div class="card-h"><div class="card-t">各彩种固定奖金</div></div>
-              <div v-for="[code,amount] in prizeByGame" :key="code" style="margin-bottom:12px">
-                <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:4px"><span>{{ gameName(code) }}</span><b>¥{{ amount }}</b></div>
-                <div class="stat-bar"><div :style="{width:(amount/Math.max(prizeByGame.reduce((s,x)=>s+x[1],0),1)*100)+'%'}"></div></div>
-              </div>
-              <div v-if="!prizeByGame.length" class="empty">暂无固定奖金</div>
-            </div>
-          </div>
-          <div class="card"><div class="card-h"><div class="card-t">数据说明</div></div>
-            <div class="meta">所有数据存储在本机 Oracle（LOTTO 用户）。前端不保留本地副本，换浏览器数据不丢失。固定奖金统计不含浮动奖（一等奖/二等奖）。</div>
-          </div>
-        </template>
-
-        <!-- 设置与备份 -->
-        <template v-if="page==='system'">
-          <div class="page-title">设置与备份</div>
-          <div class="page-desc">数据备份、恢复、正式版 Oracle 说明</div>
-          <div class="grid g2">
-            <div class="card">
-              <div class="card-h"><div class="card-t">数据管理</div></div>
-              <div class="form-row">
-                <button class="btn btn-p" @click="exportData">导出备份（JSON）</button>
-                <button class="btn" @click="$refs.impFile.click()">导入备份</button>
-                <input ref="impFile" type="file" accept=".json" style="display:none" @change="importData">
-                <button class="btn" @click="clearAll">清空全部数据</button>
-              </div>
-              <div class="hint">数据保存在本机 Oracle，导出备份可用于迁移或留存；导入会替换现有全部数据，操作前会二次确认。</div>
-            </div>
-            <div class="card">
-              <div class="card-h"><div class="card-t">正式版数据层（Oracle）</div></div>
-              <div class="kv">
-                <div class="k">环境</div><div class="v">Oracle 11g · SID=ORACLE · localhost:1521</div>
-                <div class="k">专用用户</div><div class="v mono">LOTTO</div>
-                <div class="k">表空间</div><div class="v mono">LOTTO_TBS</div>
-                <div class="k">建表脚本</div><div class="v mono">db/01_create_user.sql · db/02_schema.sql</div>
-              </div>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-h"><div class="card-t">免责声明</div></div>
-            <div class="alert a-warn">本工具仅供个人号码记录与辅助核对，<b>不核验彩票真伪、不兑奖、不涉及资金</b>。所有匹配结果仅供参考，最终以彩票发行机构官方信息及实体票兑奖结果为准。</div>
-          </div>
-        </template>
-      </div>
-    </main>
-
-    <div v-if="modal" class="mask" @click.self="modal=null">
-      <div class="modal"><h3>{{ modal.title }}</h3><div v-html="modal.body"></div>
-        <div class="foot"><button class="btn btn-p" @click="modal=null">知道了</button></div>
+  <aside class="sidebar">
+    <div v-for="g in NAV" :key="g.group" class="side-group">
+      <div class="side-group-title">{{ g.group }}</div>
+      <div v-for="it in g.items" :key="it.k" class="nav-item" :class="{active: page===it.k}" @click="go(it.k)">
+        <svg class="ic16"><use :href="'#'+it.ic"/></svg>{{ it.t }}
       </div>
     </div>
+  </aside>
+
+  <main class="content">
+    <div v-if="error" class="alert a-warn">后端连接失败：{{ error }}。请确认服务已启动。</div>
+
+    <!-- 工作台 -->
+    <section class="page" :class="{active: page==='dashboard'}">
+      <div class="page-head">
+        <div><div class="crumb">工作台 / <b>总览</b></div><div class="page-title">总览</div><div class="page-desc">{{ PAGE_DESC.dashboard }}</div></div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-p" @click="go('scan')"><svg class="ic14"><use href="#i-scan"/></svg>扫码识票</button>
+          <button class="btn" @click="go('entry')"><svg class="ic14"><use href="#i-in"/></svg>录入号码</button>
+        </div>
+      </div>
+      <div class="alert a-info"><b>关于扫码识票：</b>彩票条码/二维码的编码规则官方未公开，解码只能得到票号/序列号/特征码，<b>不能直接解出投注号码</b>。投注号码请手动点选录入（二期可做拍照 OCR 识别）。</div>
+      <div class="grid g4">
+        <div v-for="k in kpis" :key="k.lb" class="stat" :class="k.c"><div class="lb">{{ k.lb }}</div><div class="num">{{ k.num }}</div><div class="sub">{{ k.sub }}</div><div class="ic"><svg class="ic20"><use :href="'#'+k.ic"/></svg></div></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-h"><div class="card-t">使用流程</div><div class="card-sub">录入 → 匹配 → 留痕</div></div>
+        <div class="flow">
+          <div v-for="(s,i) in flowSteps" :key="i" class="flow-step" :class="{hot:i===0}"><div class="fn">{{ s[0] }}</div><div class="fi">{{ s[1] }}</div><span v-if="i<flowSteps.length-1" class="arrow">›</span></div>
+        </div>
+      </div>
+      <div class="grid g21">
+        <div class="card">
+          <div class="card-h"><div class="card-t">最近录入</div><button class="btn btn-sm" @click="go('tickets')">查看全部 →</button></div>
+          <div class="tbl-wrap"><table>
+            <thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>结果</th><th>录入时间</th></tr></thead>
+            <tbody>
+              <tr v-for="(r,i) in recentTickets" :key="i"><td>{{ r.game }}</td><td>{{ r.period }}</td><td class="mono">{{ r.nums }}</td><td><span v-if="r.q" class="badge" :class="r.q.prize&&r.q.prize!==0?'b-win':'b-gray'">{{ r.q.level }}</span><span v-else class="badge b-gray">未查询</span></td><td class="meta">{{ r.createdAt }}</td></tr>
+              <tr v-if="!recentTickets.length"><td colspan="5" class="meta">暂无数据</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+        <div class="card">
+          <div class="card-h"><div class="card-t">快捷入口</div></div>
+          <div class="quick-grid">
+            <div v-for="q in quicks" :key="q.p" class="quick" @click="go(q.p)"><svg class="ic20"><use :href="'#'+q.ic"/></svg><b>{{ q.t }}</b><span>{{ q.s }}</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 扫码识票 -->
+    <section class="page" :class="{active: page==='scan'}">
+      <div class="page-head"><div><div class="crumb">我的彩票 / <b>扫码识票</b></div><div class="page-title">扫码识票</div><div class="page-desc">{{ PAGE_DESC.scan }}</div></div></div>
+      <div class="scanbar">
+        <div style="flex:1">
+          <label class="fl">码串输入（扫码枪扫描 / 粘贴 / 摄像头识别）</label>
+          <input class="inp" v-model="scanInput" placeholder="扫码枪扫描，或粘贴条码/二维码解码结果，回车解析" @keydown.enter="doScan">
+          <div class="demo-chips"><span v-for="(d,i) in DEMO_CODES" :key="d.code" class="chip" @click="fillDemo(i)">{{ d.label }}</span></div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:6px;justify-content:flex-end">
+          <button class="btn btn-p" @click="doScan">解析码串</button>
+          <button class="btn" @click="openCamera">调用摄像头</button>
+        </div>
+      </div>
+      <video ref="cam" style="display:none;width:260px;border-radius:8px;border:1px solid var(--border)" autoplay playsinline muted></video>
+      <div v-if="!scanDecodeResult" class="alert a-info">点击演示码或输入码串后点「解析码串」。解码结果只作为票号留痕，<b>不是投注号码</b>。</div>
+      <div v-else class="decode-box">
+        <div class="card-t">解码结果</div>
+        <div class="meta">原始码串（长度 {{ scanDecodeResult.rawLength }}）</div>
+        <div class="raw">{{ scanDecodeResult.code }}</div>
+        <div class="kv"><div class="k">码制判别</div><div class="v">{{ scanDecodeResult.codeType }}</div><div class="k">解码类型</div><div class="v"><span class="badge" :class="scanDecodeResult.decodedType==='未识别'?'b-gray':'b-info'">{{ scanDecodeResult.decodedType }}</span></div><div class="k">说明</div><div class="v">{{ scanDecodeResult.note }}</div></div>
+        <div class="alert a-warn" style="margin-top:10px">官方未公开票面编码规范，解码只能得到票号/序列号/特征码。<b>投注号码仍需手动录入</b>（二期可做拍照 OCR 识别）。</div>
+        <button class="btn btn-p" @click="go('entry')">去录入号码 →</button>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">最近扫码记录</div><div class="card-sub">{{ DB.scans.length }} 条记录</div></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>原始码串</th><th>码制判别</th><th>解码类型</th><th>时间</th></tr></thead>
+          <tbody>
+            <tr v-for="s in DB.scans.slice(0,8)" :key="s.id"><td class="mono">{{ s.rawCode.length>30?s.rawCode.slice(0,30)+'…':s.rawCode }}</td><td>{{ s.codeType }}</td><td><span class="badge" :class="s.decodedType==='未识别'?'b-gray':'b-info'">{{ s.decodedType }}</span></td><td class="meta">{{ s.scannedAt }}</td></tr>
+            <tr v-if="!DB.scans.length"><td colspan="4" class="meta">暂无扫码记录，试试上方演示码</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- 号码录入 -->
+    <section class="page" :class="{active: page==='entry'}">
+      <div class="page-head"><div><div class="crumb">我的彩票 / <b>号码录入</b></div><div class="page-title">号码录入</div><div class="page-desc">{{ PAGE_DESC.entry }}</div></div></div>
+      <div class="grid g21">
+        <div class="card">
+          <div class="card-h"><div class="card-t">选择彩种</div></div>
+          <div class="games"><div v-for="(g,k) in games" :key="k" class="game" :class="{on:entry.game===k}" @click="pickGame(k)">{{ g.name }}</div></div>
+          <div class="row" style="margin-top:6px">
+            <div class="col"><label class="fl">期号</label><input class="inp" v-model="entry.period" placeholder="如 2024150"></div>
+            <div class="col"><label class="fl">金额（元）</label><input class="inp" v-model="entry.amount" type="number" min="0" step="1"></div>
+          </div>
+          <div style="margin-top:14px"><label class="fl">{{ cfgFront.label }}（选 {{ cfgFront.n }} 个）</label>
+            <div class="balls" :style="ballGridStyle(cfgFront)">
+              <div v-for="n in ballRange(cfgFront)" :key="n" class="ball" :class="[cfgFront.cls, entry.front.includes(n)?'sel':'']" @click="selFront(n)">{{ n }}</div>
+            </div>
+          </div>
+          <div v-if="cfgBack" style="margin-top:10px"><label class="fl">{{ cfgBack.label }}（选 {{ cfgBack.n }} 个）</label>
+            <div class="balls" :style="ballGridStyle(cfgBack)">
+              <div v-for="n in ballRange(cfgBack)" :key="n" class="ball" :class="[cfgBack.cls, entry.back.includes(n)?'sel':'']" @click="selBack(n)">{{ n }}</div>
+            </div>
+          </div>
+          <div class="hint">{{ pickedHint }}</div>
+          <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-p" @click="saveTicket">保存这张票</button>
+            <button class="btn" @click="saveAndQuery">保存并查询匹配</button>
+            <button class="btn" @click="clearEntry">清空</button>
+          </div>
+          <div v-if="entryResult" class="result" :class="{win:entryResult.m.prize&&entryResult.m.prize!==0}">
+            <div class="meta">开奖号码：{{ fmtNums(entryResult.draw.front) }}<span v-if="entryResult.draw.back?.length"> / {{ fmtNums(entryResult.draw.back) }}</span></div>
+            <div style="margin-top:6px" class="meta">命中：{{ entryResult.m.hit }}</div>
+            <div class="lv">{{ entryResult.m.level }}</div><div class="amt">{{ ptext(entryResult.m.prize) }}</div>
+            <div class="meta">查询时间 {{ entryResult.at }} · 仅供参考，以官方公布为准</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-h"><div class="card-t">录入说明</div></div>
+          <div class="kv"><div class="k">号码构成</div><div class="v">{{ gameInfo.structure }}</div><div class="k">号码范围</div><div class="v">{{ gameInfo.range }}</div><div class="k">奖级规则</div><div class="v">{{ gameInfo.levels }}</div></div>
+          <div class="alert a-warn" style="margin-top:14px">扫码识票得到的是<b>票号</b>，不是投注号码。号码请手动点选录入，避免误判。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 开奖数据 -->
+    <section class="page" :class="{active: page==='draws'}">
+      <div class="page-head"><div><div class="crumb">数据与查询 / <b>开奖数据</b></div><div class="page-title">开奖数据</div><div class="page-desc">{{ PAGE_DESC.draws }}</div></div></div>
+
+      <div class="fetchbar">
+        <div class="fetchbar-t">联网获取官方开奖结果 <span class="meta">数据源：中国福彩网（双色球 / 福彩3D）、中国体彩网（大乐透 / 排列三）</span></div>
+        <div class="form-row">
+          <button class="btn btn-p" :disabled="fetching" @click="fetchCurrentPeriod">获取本期开奖结果</button>
+          <span class="meta">同步最近</span>
+          <select class="inp" v-model="fetchCount"><option value="5">5</option><option value="10">10</option><option value="30">30</option><option value="50">50</option><option value="100">100</option></select>
+          <button class="btn" :disabled="fetching" @click="fetchRecentDraws">期</button>
+          <button class="btn" :disabled="fetching" @click="checkSources">检测数据源</button>
+          <button class="btn" @click="go('system')">抓取日志 →</button>
+        </div>
+        <div class="hint">由用户手动触发，从官网接口读取该彩种该期的<b>正式开奖号码</b>并写入本机 Oracle；号码按彩种规则校验后自动回填下方。体彩接口不支持按期号过滤，按期抓取会在官方最近 100 期中定位。{{ sourceMeta?.periodHint?.[drawForm.game] ? '期号格式：' + sourceMeta.periodHint[drawForm.game] : '' }}</div>
+        <div v-if="fetchNotice" class="draw-hint" :class="fetchNotice.cls">{{ fetchNotice.text }}</div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><div class="card-t">{{ drawFormTitle }}</div></div>
+        <div class="row">
+          <div class="col"><label class="fl">彩种</label><select class="inp" v-model="drawForm.game" @change="drawGameChange"><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select></div>
+          <div class="col"><label class="fl">期号来源</label><div class="seg"><span :class="{on:drawForm.periodMode==='auto'}" @click="setPeriodMode('auto')">系统选择</span><span :class="{on:drawForm.periodMode==='manual'}" @click="setPeriodMode('manual')">手工输入</span></div></div>
+        </div>
+        <div v-if="drawForm.periodMode==='auto'">
+          <div class="row" style="margin-top:10px">
+            <div class="col"><label class="fl">月份</label><select class="inp" v-model="drawForm.month" @change="onDrawMonthChange"><option v-for="m in drawMonths" :key="m.key" :value="m.key">{{ m.label }}</option></select></div>
+            <div class="col"><label class="fl">期号</label><select class="inp" v-model="drawForm.period" @change="onDrawPeriodInput"><option value="">请选择期号</option><option v-for="p in monthPeriods" :key="p" :value="p">{{ p }}</option></select></div>
+          </div>
+          <div class="period-chips">
+            <span class="meta">本周开奖期号：</span><span v-for="p in weekPeriods" :key="p" class="chip" :class="{on:drawForm.period===p}" @click="pickDrawPeriod(p)">{{ p }}</span>
+            <span v-if="!weekPeriods.length" class="meta">本周该彩种无开奖期号</span>
+          </div>
+        </div>
+        <div v-else style="margin-top:10px"><label class="fl">期号（自定义输入）</label><input class="inp" v-model="drawForm.period" placeholder="如 2024150" @input="onDrawPeriodInput"></div>
+        <div class="draw-hint" :class="drawHint.cls">{{ drawHint.text }}</div>
+        <div style="margin-top:12px"><label class="fl">{{ drawCfgFront.label }}</label>
+          <div class="balls" :style="ballGridStyle(drawCfgFront)"><div v-for="n in ballRange(drawCfgFront)" :key="n" class="ball" :class="[drawCfgFront.cls, drawForm.front.includes(n)?'sel':'']" @click="selDrawFront(n)">{{ n }}</div></div>
+        </div>
+        <div v-if="drawCfgBack" style="margin-top:8px"><label class="fl">{{ drawCfgBack.label }}</label>
+          <div class="balls" :style="ballGridStyle(drawCfgBack)"><div v-for="n in ballRange(drawCfgBack)" :key="n" class="ball" :class="[drawCfgBack.cls, drawForm.back.includes(n)?'sel':'']" @click="selDrawBack(n)">{{ n }}</div></div>
+        </div>
+        <div style="margin-top:12px;display:flex;gap:8px"><button class="btn btn-p" @click="saveDraw">保存开奖数据</button><button class="btn" @click="resetDrawForm">清空</button></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">已存开奖数据</div><div class="card-sub">{{ DB.draws.length }} 期</div></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>彩种</th><th>期号</th><th>开奖号码</th><th>录入时间</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="d in DB.draws" :key="d.id"><td>{{ gameName(d.gameCode) }}</td><td>{{ d.period }}</td><td class="mono">{{ fmtNums(d.numbers.front) }}{{ d.numbers.back&&d.numbers.back.length?' / '+fmtNums(d.numbers.back):'' }}</td>
+              <td class="meta">{{ d.createdAt }}<div class="src-line"><span class="badge" :class="d.source&&d.source!=='手工录入'?'b-src':'b-manual'">{{ d.source||'手工录入' }}</span><span v-if="d.drawDate">{{ d.drawDate }} 开奖</span><span v-if="d.fetchedAt">· 抓取 {{ d.fetchedAt }}</span></div></td>
+              <td><button class="btn btn-sm" @click="editDraw(d)">编辑</button> <button class="btn btn-sm" @click="delDraw(d)">删除</button></td></tr>
+            <tr v-if="!DB.draws.length"><td colspan="5" class="meta">暂无数据</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- 历次录入 -->
+    <section class="page" :class="{active: page==='tickets'}">
+      <div class="page-head"><div><div class="crumb">数据与查询 / <b>历次录入</b></div><div class="page-title">历次录入</div><div class="page-desc">{{ PAGE_DESC.tickets }}</div></div></div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">录入记录</div><div class="form-row">
+          <select class="inp" v-model="filterGame"><option value="">全部彩种</option><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select>
+          <input class="inp" v-model="filterPeriod" placeholder="筛选期号" style="width:130px">
+        </div></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>金额</th><th>录入方式</th><th>录入时间</th><th>最近结果</th><th>操作</th></tr></thead>
+          <tbody>
+            <template v-for="t in filteredTickets" :key="t.id">
+              <tr><td>{{ gameName(t.gameCode) }}</td><td>{{ t.period }}</td><td class="nums-cell"><Balls :game-code="t.gameCode" :front="t.numbers.front" :back="t.numbers.back||[]" tight/></td><td>¥{{ t.amount }}</td><td>{{ t.inputType }}</td><td class="meta">{{ t.createdAt }}</td><td><span v-if="lastQuery(t.id)" class="badge" :class="lastQuery(t.id).prize&&lastQuery(t.id).prize!==0?'b-win':'b-gray'">{{ lastQuery(t.id).level }}</span><span v-else class="meta">未查询</span></td><td><button class="btn btn-sm" @click="requery(t)">查询</button> <button class="btn btn-sm" @click="delTicket(t)">删除</button></td></tr>
+              <tr v-if="expandedTicketId===t.id && ticketDetail" class="detail-row"><td colspan="8"><div class="ticket-detail">
+                <div class="td-block flex1"><div class="td-title">我的号码 <span class="td-tip">实心 = 中选 · 半透明 = 未中</span></div><Balls :game-code="t.gameCode" :front="t.numbers.front" :back="t.numbers.back||[]" :hit-f="ticketDetail.hitF" :hit-b="ticketDetail.hitB" tight/></div>
+                <div class="td-block flex1"><div class="td-title">当期开奖号</div><Balls :game-code="t.gameCode" :front="ticketDetail.last.drawNumbers.front" :back="ticketDetail.last.drawNumbers.back||[]" tight/></div>
+                <div class="td-block td-result"><div class="td-title">本次结果</div><div class="td-level">{{ ticketDetail.last.level }}</div><div class="td-prize">{{ ptext(ticketDetail.last.prize) }}</div><div class="meta">{{ ticketDetail.last.hit }} · {{ ticketDetail.last.queriedAt }}</div></div>
+              </div></td></tr>
+            </template>
+            <tr v-if="!filteredTickets.length"><td colspan="8" class="meta">暂无录入记录</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- 查询结果 -->
+    <section class="page" :class="{active: page==='queries'}">
+      <div class="page-head"><div><div class="crumb">数据与查询 / <b>查询结果</b></div><div class="page-title">查询结果</div><div class="page-desc">{{ PAGE_DESC.queries }}</div></div></div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">结果列表</div><div class="card-sub"><span class="td-tip">实心 = 中选 · 半透明 = 未中</span> · {{ DB.queries.length }} 条</div></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>开奖号码</th><th>命中情况</th><th>奖级</th><th>奖金</th><th>查询时间</th></tr></thead>
+          <tbody>
+            <tr v-for="r in queryRows" :key="r.q.id"><td>{{ gameName(r.q.gameCode) }}</td><td>{{ r.q.period }}</td>
+              <td class="nums-cell qcell"><Balls :game-code="r.q.gameCode" :front="r.my.front" :back="r.my.back||[]" :hit-f="r.hitF" :hit-b="r.hitB" tight/></td>
+              <td class="nums-cell qcell"><Balls :game-code="r.q.gameCode" :front="r.q.drawNumbers.front" :back="r.q.drawNumbers.back||[]" tight/></td>
+              <td class="meta">{{ r.q.hit }}</td><td><span class="badge" :class="r.q.prize&&r.q.prize!==0?'b-win':'b-gray'">{{ r.q.level }}</span></td><td>{{ ptext(r.q.prize) }}</td><td class="meta">{{ r.q.queriedAt }}</td></tr>
+            <tr v-if="!queryRows.length"><td colspan="8" class="meta">暂无查询记录</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+    </section>
+
+    <!-- 统计 -->
+    <section class="page" :class="{active: page==='stats'}">
+      <div class="page-head"><div><div class="crumb">分析与设置 / <b>统计报表</b></div><div class="page-title">统计报表</div><div class="page-desc">{{ PAGE_DESC.stats }}</div></div></div>
+      <div class="grid g4"><div v-for="k in statCards" :key="k.lb" class="stat" :class="k.c"><div class="lb">{{ k.lb }}</div><div class="num">{{ k.num }}</div><div class="sub">{{ k.sub }}</div><div class="ic"><svg class="ic20"><use :href="'#'+k.ic"/></svg></div></div></div>
+      <div class="grid g2" style="margin-top:14px">
+        <div class="card"><div class="card-h"><div class="card-t">各彩种录入分布</div></div>
+          <div v-for="b in gameBars" :key="b.k" class="bar-row"><span class="bl">{{ b.k }}</span><div class="bar-track"><div class="bar-fill" :style="{width:b.w}"></div></div><span class="bar-val">{{ b.v }}</span></div>
+          <div v-if="!gameBars.length" class="meta">暂无数据</div>
+        </div>
+        <div class="card"><div class="card-h"><div class="card-t">各彩种固定奖金</div></div>
+          <div v-for="b in prizeBars" :key="b.k" class="bar-row"><span class="bl">{{ b.k }}</span><div class="bar-track"><div class="bar-fill" :style="{width:b.w}"></div></div><span class="bar-val">{{ b.v }}</span></div>
+          <div v-if="!prizeBars.length" class="meta">暂无数据</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="page" :class="{active: page==='system'}">
+      <div class="page-head"><div><div class="crumb">分析与设置 / <b>设置与备份</b></div><div class="page-title">设置与备份</div><div class="page-desc">{{ PAGE_DESC.system }}</div></div></div>
+      <div class="grid g2">
+        <div class="card">
+          <div class="card-h"><div class="card-t">数据管理</div></div>
+          <div class="form-row">
+            <button class="btn btn-p" @click="exportData">导出备份（JSON）</button>
+            <button class="btn" @click="$refs.imp.click()">导入备份</button>
+            <input ref="imp" type="file" accept=".json" style="display:none" @change="importData">
+            <button class="btn" @click="clearAll">清空全部数据</button>
+          </div>
+          <div class="hint">数据保存在本机 Oracle，导出备份可用于迁移或留存；导入会替换现有全部数据，操作前会二次确认。</div>
+        </div>
+        <div class="card">
+          <div class="card-h"><div class="card-t">正式版数据层（Oracle）</div></div>
+          <div class="kv">
+            <div class="k">环境</div><div class="v">Oracle 11g · SID=ORACLE · localhost:1521</div>
+            <div class="k">专用用户</div><div class="v mono">LOTTO</div>
+            <div class="k">表空间</div><div class="v mono">LOTTO_TBS</div>
+            <div class="k">建表脚本</div><div class="v mono">db/01_create_user.sql · db/02_schema.sql · db/03_upgrade_fetch.sql</div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">开奖数据源（联网抓取）</div><div class="card-sub"><button class="btn btn-sm" @click="checkSources">检测连通性</button></div></div>
+        <div v-for="s in (sourceMeta?.sources||[])" :key="s.id" class="src-card">
+          <div><b>{{ s.name }}</b> <span class="badge b-src">{{ s.id }}</span>
+            <div class="meta">覆盖：{{ s.covers.map(c=>gameName(c)).join(' / ') }}</div>
+            <div class="meta">{{ s.note }}</div>
+            <div class="meta mono">{{ s.endpoint }}</div>
+          </div>
+          <span v-if="sourceStatus.length" :class="sourceStatus.find(x=>x.id===s.id)?.ok?'dot-ok':'dot-fail'">● {{ sourceStatus.find(x=>x.id===s.id)?.ok?'可用':'不可用' }}</span>
+          <span v-else class="meta">未检测</span>
+        </div>
+        <div class="alert a-warn" style="margin-top:10px">{{ sourceMeta?.compliance || '官网前端内部 JSON 接口，非开放 API，仅限个人本机低频查询。' }}</div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">抓取日志</div><div class="card-sub">{{ fetchLogs.length }} 条</div></div>
+        <div class="tbl-wrap"><table class="fetch-log">
+          <thead><tr><th>时间</th><th>动作</th><th>彩种 / 期号</th><th>数据源</th><th>状态</th><th>说明</th><th>耗时</th></tr></thead>
+          <tbody>
+            <tr v-for="l in fetchLogs" :key="l.id"><td class="meta">{{ l.createdAt }}</td><td>{{ l.action }}</td><td class="mono">{{ l.gameCode||'—' }}{{ l.period?' / '+l.period:'' }}</td><td>{{ l.source==='ALL'?'全部':sourceName(l.source) }}</td>
+              <td><span :class="l.status==='success'?'st-ok':(l.status==='failed'?'st-fail':'st-empty')">{{ l.status==='success'?'成功':(l.status==='failed'?'失败':'无数据') }}</span></td><td class="meta">{{ l.message }}</td><td class="meta">{{ l.elapsedMs }}ms</td></tr>
+            <tr v-if="!fetchLogs.length"><td colspan="7" class="meta">暂无抓取记录。到「开奖数据」页点击「获取本期开奖结果」即可联网抓取。</td></tr>
+          </tbody>
+        </table></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><div class="card-t">免责声明</div></div>
+        <div class="alert a-warn">本工具仅供个人号码记录与辅助核对，<b>不核验彩票真伪、不兑奖、不涉及资金</b>。联网抓取的开奖号码来自官网公开信息，所有匹配结果仅供参考，最终以彩票发行机构官方信息及实体票兑奖结果为准。</div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="mask" :class="{show:!!modal}" @click.self="modal=null">
+  <div class="modal"><div class="modal-h"><span>{{ modal?.title || '提示' }}</span><span class="x" @click="modal=null">×</span></div>
+    <div class="modal-b" v-html="modal?.body || ''"></div>
+    <div class="modal-f"><button class="btn btn-p" @click="modal=null">知道了</button></div>
   </div>
+</div>
+</div>
 </template>

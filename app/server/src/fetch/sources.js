@@ -1,0 +1,215 @@
+/**
+ * 联网抓取 · 数据源适配层
+ *
+ * 重要合规说明（已写入 UI 与文档）：
+ * 以下两个接口是「中国福彩网 / 中国体彩网」官网前端正在使用的 JSON 接口，
+ * 不是对外开放的官方 API，没有开发者文档、API Key、SLA 与版本兼容承诺，
+ * 也没有明确的商用再发布授权。本工具仅用于个人本机、由用户手动触发的低频查询，
+ * 不做后台定时抓取、不做批量归档、不对外提供数据服务。
+ *
+ * 实测日期：2026-12-23（本机实测 200 + 字段结构见下）
+ *  - 福彩 findDrawNotice：必须带 Referer: https://www.cwl.gov.cn/
+ *    name=ssq / name=3d；issueStart=issueEnd=期号 可精确查单期；issueCount=N 可拉近 N 期
+ *    返回 result[].code / date("2026-12-17(四)") / red("04,09,...") / blue / prizegrades
+ *  - 体彩 getHistoryPageListV1.qry：必须带 Referer: https://www.sporttery.cn/
+ *    gameNo=85 大乐透 / gameNo=35 排列3；pageSize=N 可拉近 N 期（实测 100 可用）
+ *    该接口不支持按期号过滤参数（实测 lotteryDrawNum / startDrawNum 均被忽略），
+ *    因此按期抓取采用「拉近 100 期后在结果中定位」的策略。
+ *    返回 value.list[] 与 value.lastPoolDraw，字段 lotteryDrawNum / lotteryDrawResult / lotteryDrawTime
+ */
+import { GAMES } from '../../../shared/engine.js';
+
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+
+export const SOURCES = {
+  CWL: {
+    id: 'CWL',
+    name: '中国福彩网',
+    home: 'https://www.cwl.gov.cn/ygkj/wqkjgg/ssq/',
+    referer: 'https://www.cwl.gov.cn/',
+    covers: ['ssq', 'fc3d'],
+    endpoint: 'https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice',
+    note: '官网前端 JSON 接口 findDrawNotice，需 Referer，支持按期号精确查询'
+  },
+  SPORTTERY: {
+    id: 'SPORTTERY',
+    name: '中国体彩网',
+    home: 'https://www.lottery.gov.cn/kj/kjlb.html',
+    referer: 'https://www.sporttery.cn/',
+    covers: ['dlt', 'pl3'],
+    endpoint: 'https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry',
+    note: '官网前端 JSON 接口 getHistoryPageListV1.qry，需 Referer，按期号需在最近页结果中定位'
+  }
+};
+
+/** 本工具彩种 → 官方源代号（实测确认） */
+export const GAME_SOURCE = {
+  ssq:  { source: 'CWL', code: 'ssq' },
+  fc3d: { source: 'CWL', code: '3d' },
+  dlt:  { source: 'SPORTTERY', gameNo: '85' },
+  pl3:  { source: 'SPORTTERY', gameNo: '35' }
+};
+
+/** 官方期号格式说明（用于前端输入提示） */
+export const PERIOD_HINT = {
+  ssq:  '7 位，如 2026145（4 位年份 + 3 位期序）',
+  fc3d: '7 位，如 2026342（4 位年份 + 3 位期序）',
+  dlt:  '5 位，如 26146（2 位年份 + 3 位期序）',
+  pl3:  '5 位，如 26342（2 位年份 + 3 位期序）'
+};
+
+/** 带超时 / UA / Referer 的 JSON 请求 */
+export async function httpJson(url, referer, timeoutMs = 12000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      headers: {
+        'User-Agent': UA,
+        Referer: referer,
+        Accept: 'application/json, text/plain, */*'
+      }
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    let json;
+    try { json = JSON.parse(text); } catch { throw new Error('返回内容不是 JSON（可能被网络或风控拦截）'); }
+    return json;
+  } finally { clearTimeout(timer); }
+}
+
+const numsOf = s => String(s || '').split(/[\s,]+/).filter(Boolean).map(Number);
+const dateOf = s => String(s || '').replace(/\(.*\)$/, '').trim().slice(0, 10);
+
+/** 号码校验：按共享引擎的彩种规则核对数量与范围 */
+export function validateNumbers(gameCode, numbers) {
+  const g = GAMES[gameCode];
+  if (!g) return { ok: false, reason: '未知彩种' };
+  const f = numbers?.front || [], b = numbers?.back || [];
+  const chk = (arr, cfg) => {
+    if (arr.length !== cfg.n) return false;
+    return arr.every(x => Number.isInteger(x) && x >= cfg.min && x <= cfg.max);
+  };
+  if (!chk(f, g.front)) return { ok: false, reason: `${g.front.label}应为 ${g.front.n} 个 ${g.front.min}-${g.front.max} 的整数` };
+  if (g.back && !chk(b, g.back)) return { ok: false, reason: `${g.back.label}应为 ${g.back.n} 个 ${g.back.min}-${g.back.max} 的整数` };
+  // 乐透型号码球不允许重复；数字型（3D/排列三）允许重复位
+  if (gameCode !== 'fc3d' && gameCode !== 'pl3') {
+    if (new Set(f).size !== f.length) return { ok: false, reason: `${g.front.label}出现重复号` };
+    if (g.back && new Set(b).size !== b.length) return { ok: false, reason: `${g.back.label}出现重复号` };
+  }
+  return { ok: true };
+}
+
+/** 官方奖级金额摘要 → T_DRAW.PRIZE_AMOUNTS（截断到 480 字符内） */
+function prizeSummary(items) {
+  return (items || []).slice(0, 8).map(x => `${x.level}:${x.amount}`).join(' | ').slice(0, 480);
+}
+
+/** 福彩单条 result → 统一开奖模型 */
+function parseCwl(gameCode, r) {
+  const code = String(r.code || '').trim();
+  const front = numsOf(r.red);
+  const back = r.blue ? numsOf(r.blue) : [];
+  return {
+    gameCode, period: code,
+    numbers: { front, back },
+    drawDate: dateOf(r.date),
+    source: 'CWL',
+    prizeAmounts: prizeSummary((r.prizegrades || [])
+      .filter(x => x.typemoney && x.typemoney !== '0')
+      .map(x => ({ level: `${x.type}等奖`, amount: x.typemoney })))
+  };
+}
+
+/** 体彩单条 list 项 → 统一开奖模型 */
+function parseSporttery(gameCode, r) {
+  const all = numsOf(r.lotteryDrawResult);
+  const g = GAMES[gameCode];
+  const front = all.slice(0, g.front.n);
+  const back = g.back ? all.slice(g.front.n, g.front.n + g.back.n) : [];
+  return {
+    gameCode, period: String(r.lotteryDrawNum || '').trim(),
+    numbers: { front, back },
+    drawDate: dateOf(r.lotteryDrawTime),
+    source: 'SPORTTERY',
+    prizeAmounts: prizeSummary((r.prizeLevelList || [])
+      .filter(x => x.stakeAmountFormat && x.stakeAmountFormat !== '0')
+      .map(x => ({ level: x.prizeLevel, amount: x.stakeAmountFormat })))
+  };
+}
+
+/* ---------------- 福彩 ---------------- */
+export async function fetchCwlByPeriod(gameCode, period) {
+  const map = GAME_SOURCE[gameCode];
+  const url = `${SOURCES.CWL.endpoint}?name=${map.code}&issueStart=${encodeURIComponent(period)}&issueEnd=${encodeURIComponent(period)}&pageNo=1&pageSize=1&systemType=PC`;
+  const j = await httpJson(url, SOURCES.CWL.referer);
+  if (j.state !== 0) return null;           // state=1「查询失败，没有查到数据」
+  if (!Array.isArray(j.result) || !j.result.length) return null;
+  if (String(j.result[0].code) !== String(period)) return null;
+  return parseCwl(gameCode, j.result[0]);
+}
+
+export async function fetchCwlRecent(gameCode, count) {
+  const map = GAME_SOURCE[gameCode];
+  const n = Math.max(1, Math.min(100, count));
+  const url = `${SOURCES.CWL.endpoint}?name=${map.code}&issueCount=${n}&pageNo=1&pageSize=${n}&systemType=PC`;
+  const j = await httpJson(url, SOURCES.CWL.referer);
+  if (j.state !== 0 || !Array.isArray(j.result)) throw new Error(j.message || '福彩接口返回异常');
+  return j.result.map(r => parseCwl(gameCode, r));
+}
+
+/* ---------------- 体彩 ---------------- */
+export async function fetchSportteryRecent(gameCode, count) {
+  const map = GAME_SOURCE[gameCode];
+  const n = Math.max(1, Math.min(100, count));
+  const url = `${SOURCES.SPORTTERY.endpoint}?gameNo=${map.gameNo}&provinceId=0&pageSize=${n}&isVerify=1&pageNo=1`;
+  const j = await httpJson(url, SOURCES.SPORTTERY.referer);
+  if (!j.success || j.errorCode !== '0' || !j.value) throw new Error(j.errorMessage || '体彩接口返回异常');
+  const v = j.value;
+  const seen = new Set(), out = [];
+  for (const r of [v.lastPoolDraw, ...(v.list || [])]) {
+    if (!r || !r.lotteryDrawNum || seen.has(r.lotteryDrawNum)) continue;
+    seen.add(r.lotteryDrawNum);
+    out.push(parseSporttery(gameCode, r));
+  }
+  return out;
+}
+
+/** 体彩不支持按期号过滤：拉近 100 期后定位 */
+export async function fetchSportteryByPeriod(gameCode, period) {
+  const list = await fetchSportteryRecent(gameCode, 100);
+  return list.find(d => d.period === String(period)) || null;
+}
+
+/** 统一入口：按彩种+期号抓取官方结果 */
+export async function fetchByPeriod(gameCode, period) {
+  const map = GAME_SOURCE[gameCode];
+  if (!map) throw new Error('该彩种未配置联网数据源');
+  return map.source === 'CWL'
+    ? fetchCwlByPeriod(gameCode, period)
+    : fetchSportteryByPeriod(gameCode, period);
+}
+
+/** 统一入口：批量抓最近 N 期官方结果 */
+export async function fetchRecent(gameCode, count) {
+  const map = GAME_SOURCE[gameCode];
+  if (!map) throw new Error('该彩种未配置联网数据源');
+  return map.source === 'CWL'
+    ? fetchCwlRecent(gameCode, count)
+    : fetchSportteryRecent(gameCode, count);
+}
+
+/** 数据源连通性轻量检测（各拉 1 期） */
+export async function checkSource(sourceId) {
+  const src = SOURCES[sourceId];
+  if (!src) throw new Error('未知数据源');
+  const game = src.covers[0];
+  const t0 = Date.now();
+  try {
+    const list = await fetchRecent(game, 1);
+    return { id: src.id, name: src.name, ok: true, sample: list[0]?.period || '', elapsedMs: Date.now() - t0 };
+  } catch (e) {
+    return { id: src.id, name: src.name, ok: false, message: e.message, elapsedMs: Date.now() - t0 };
+  }
+}
