@@ -47,6 +47,11 @@ function ballRange(cfg) { const out = []; for (let i = cfg.min; i <= cfg.max; i+
 /** 与原型 renderBalls 一致：前区号码一行铺开，按容器宽度自适应折行 */
 function ballGridStyle(cfg) { return { display: 'flex' }; }
 const pad2 = n => String(n).padStart(2, '0');
+/** 期号选填：留空时以「前后加标识」的当前日期代替，明确区别于官方真实期号 */
+function autoPeriod() {
+  const d = new Date();
+  return '#' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '#';
+}
 const gameCfg = code => GAMES[code];
 function go(p) { page.value = p; }
 function openModal(title, body) { modal.value = { title, body }; }
@@ -128,6 +133,8 @@ function openCamera() {
 /* ---------- 号码录入 ---------- */
 const entry = reactive({ game: 'ssq', period: '', amount: '2', front: [], back: [] });
 const entryResult = ref(null);
+/** 本次录入会话：一次可连续录入多组（相同期号），保存后保留期号继续录入下一组 */
+const entrySession = reactive({ records: [] });
 const cfgFront = computed(() => GAMES[entry.game].front);
 const cfgBack = computed(() => GAMES[entry.game].back || null);
 function toggleNum(arr, v, cfg) {
@@ -140,7 +147,8 @@ function toggleNum(arr, v, cfg) {
 function pickGame(k) { entry.game = k; entry.front = []; entry.back = []; entry.period = ''; entryResult.value = null; }
 function selFront(v) { toggleNum(entry.front, v, cfgFront.value); entryResult.value = null; }
 function selBack(v) { if (cfgBack.value) { toggleNum(entry.back, v, cfgBack.value); entryResult.value = null; } }
-function clearEntry() { entry.front = []; entry.back = []; entry.period = ''; entry.amount = '2'; entryResult.value = null; }
+/** 清空只重置号码与金额，保留本次录入的期号，便于连续录入同期的多组号码 */
+function clearEntry() { entry.front = []; entry.back = []; entry.amount = '2'; entryResult.value = null; }
 const pickedHint = computed(() => {
   const g = GAMES[entry.game];
   return '已选：' + g.front.label + ' ' + (entry.front.length ? fmtNums(entry.front) : '—') + (g.back ? ' ｜ ' + g.back.label + ' ' + (entry.back.length ? fmtNums(entry.back) : '—') : '');
@@ -155,28 +163,33 @@ const gameInfo = computed(() => {
 });
 function readEntry() {
   const g = GAMES[entry.game];
-  if (!String(entry.period).trim()) { openModal('提示', '请填写期号'); return null; }
   if (entry.front.length !== g.front.n) { openModal('提示', `${esc(g.front.label)}需选 ${g.front.n} 个，当前 ${entry.front.length} 个`); return null; }
   if (g.back && entry.back.length !== g.back.n) { openModal('提示', `${esc(g.back.label)}需选 ${g.back.n} 个，当前 ${entry.back.length} 个`); return null; }
-  return { period: String(entry.period).trim(), amount: entry.amount };
+  return { period: String(entry.period).trim() || autoPeriod(), amount: entry.amount };
 }
 function makeTicket(v) {
   return { gameCode: entry.game, period: v.period, numbers: { front: [...entry.front], back: [...entry.back] }, amount: v.amount, inputType: '手动' };
 }
+function rememberEntry(saved) {
+  entrySession.records.unshift({ ...saved, createdAt: saved.createdAt || nowStr() });
+}
 async function saveTicket() {
   const v = readEntry(); if (!v) return;
-  try { await api.addTicket(makeTicket(v)); openModal('已保存', '<p>号码已保存到「历次录入」。</p>'); clearEntry(); await loadAll(); }
-  catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+  try {
+    const saved = await api.addTicket(makeTicket(v));
+    rememberEntry(saved); entry.period = v.period; clearEntry(); await loadAll();
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 async function saveAndQuery() {
   const v = readEntry(); if (!v) return;
   try {
     const d = await api.getDraw(entry.game, v.period);
-    if (!d) { openModal('暂无开奖数据', '<p>该期开奖数据尚未录入，请先到「开奖数据」页联网获取或添加，再回来查询。</p>'); return; }
+    if (!d) { openModal('暂无开奖数据', '<p>该期开奖数据尚未录入，请先到「开奖数据」页联网获取或添加；也可保存后用下方记录的「查询」按钮选择任意历史期号比对。</p>'); return; }
     const saved = await api.addTicket(makeTicket(v));
-    const r = await api.query(saved.id);
+    rememberEntry(saved);
+    const r = await api.query(saved.id, v.period);
     entryResult.value = { m: r.result, draw: d.numbers, at: nowStr() };
-    await loadAll();
+    entry.period = v.period; clearEntry(); await loadAll();
   } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
 }
 
@@ -355,14 +368,34 @@ const ticketDetail = computed(() => {
   const m = match(t, { numbers: last.drawNumbers });
   return { t, last, hitF: m.hitF, hitB: m.hitB };
 });
-async function requery(t) {
-  try {
-    const r = await api.query(t.id);
-    if (!r.matched) { openModal('暂无开奖数据', '<p>该期开奖数据尚未录入，请先到「开奖数据」页联网获取或添加。</p>'); return; }
-    await loadAll();
-    expandedTicketId.value = t.id;
-  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+/* ---------- 查询小窗口：录入的号码只是一组常用数据，可与任意历史期号比对 ---------- */
+const queryDlg = reactive({ show: false, ticket: null, period: '', options: [], busy: false });
+function openQueryDialog(t) {
+  const options = DB.draws.filter(d => d.gameCode === t.gameCode).map(d => d.period)
+    .slice().sort((a, b) => String(b).localeCompare(String(a), undefined, { numeric: true }));
+  queryDlg.ticket = t;
+  queryDlg.options = options;
+  // 默认是录入的期号（必须是本机已有的有效期号），否则退到最新一期
+  queryDlg.period = options.includes(t.period) ? t.period : (options[0] || '');
+  queryDlg.busy = false;
+  queryDlg.show = true;
 }
+async function doQueryDialog() {
+  const t = queryDlg.ticket; if (!t) return;
+  if (!queryDlg.period) { openModal('暂无开奖数据', '<p>该彩种暂无开奖数据，请先到「开奖数据」页联网获取。</p>'); return; }
+  queryDlg.busy = true;
+  try {
+    const r = await api.query(t.id, queryDlg.period);
+    if (!r.matched) { openModal('暂无开奖数据', '<p>所选期号暂无开奖数据。</p>'); return; }
+    await loadAll();
+    queryDlg.show = false;
+    expandedTicketId.value = t.id;
+    const q = r.result;
+    openModal('比对完成', `<p>与第 <b>${esc(queryDlg.period)}</b> 期开奖号比对：<b>${esc(q.level)}</b> · ${ptext(q.prize)}</p><p class="meta">${esc(q.hit)}；结果已留痕，可在「查询结果」页查看。</p>`);
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+  finally { queryDlg.busy = false; }
+}
+async function requery(t) { openQueryDialog(t); }
 async function delTicket(t) {
   if (!confirm('删除这张票？相关查询结果也会一并删除')) return;
   try {
@@ -402,9 +435,14 @@ const prizeBars = computed(() => {
 
 /* ---------- 基本走势图（后端 /api/trend 计算，前端只渲染） ---------- */
 const SINA_LOTTO = { ssq: 'ssq', fc3d: '3d', dlt: 'dlt', pl3: 'p3' };
-const trend = reactive({ game: 'ssq', limit: '30', data: null, notice: null, busy: false });
+const trend = reactive({ game: 'ssq', limit: '30', sort: 'desc', data: null, notice: null, busy: false, pick: null });
 const trendStatRows = [['出现次数', 'appear'], ['平均遗漏', 'avgOmit'], ['最大遗漏', 'maxOmit'], ['当前遗漏', 'curOmit']];
 const trendTitle = computed(() => trend.data ? GAMES[trend.data.gameCode].name + ' · 基本走势' : '基本走势');
+const trendCfg = computed(() => GAMES[trend.data?.gameCode || trend.game]);
+function statAppear(area, n) {
+  const arr = area === 'f' ? trend.data?.statF : trend.data?.statB;
+  return arr?.find(s => s.n === n)?.appear ?? 0;
+}
 const trendSub = computed(() => {
   if (!trend.data) return '';
   const g = GAMES[trend.data.gameCode];
@@ -414,7 +452,108 @@ async function loadTrend() {
   try { trend.data = await api.trend(trend.game, Number(trend.limit)); }
   catch (e) { trend.notice = { cls: '', text: '走势图数据加载失败：' + e.message }; }
 }
-function onTrendChange() { loadTrend(); }
+function onTrendChange() { trend.pick = null; loadTrend(); }
+
+/* 期号正反排序：正序（旧→新）时连号改为「与上方相邻（更新）一期同号」 */
+const trendRows = computed(() => {
+  const rows = trend.data?.rows || [];
+  if (trend.sort !== 'asc') return rows;
+  const rev = rows.slice().reverse();
+  return rev.map((r, j) => {
+    const newer = rev[j - 1];
+    const fh = new Set(newer?.front || []), bh = new Set(newer?.back || []);
+    return {
+      ...r,
+      fCells: r.fCells.map(c => ({ ...c, cont: c.hit && fh.has(c.n) })),
+      bCells: r.bCells.map(c => ({ ...c, cont: c.hit && bh.has(c.n) }))
+    };
+  });
+});
+/* 「最近一期下新增一行」：倒序时最近一期在首行，正序时在末行 */
+const trendDisplayRows = computed(() => {
+  const out = trendRows.value.slice();
+  if (!trend.pick) return out;
+  out.splice(trend.sort === 'asc' ? out.length : 1, 0, { __predict: true });
+  return out;
+});
+const predictOk = computed(() => {
+  const p = trend.pick; if (!p || !trend.data) return false;
+  const g = GAMES[trend.data.gameCode];
+  return p.pickedF.length === g.front.n && (!g.back || p.pickedB.length === g.back.n);
+});
+/** 按当前走势图数据，取出现次数（历史概率）最高的一组数字 */
+function trendPredict() {
+  const d = trend.data;
+  if (!d || !d.rows.length) { trend.notice = { cls: '', text: '该彩种暂无开奖数据，请先同步官方最近 N 期，再随机生成。' }; return; }
+  const g = GAMES[d.gameCode];
+  const rank = (arr, need) => {
+    const sorted = arr.slice().sort((a, b) => b.appear - a.appear || a.n - b.n).filter(x => x.appear > 0);
+    const cut = sorted[need - 1]?.appear ?? 0;
+    const top = sorted.slice(0, need);
+    // 相同出现次数且超出规则数量 → 全部列为候选，闪烁让操作员自己取舍
+    const tie = sorted.slice(need).filter(x => cut > 0 && x.appear === cut);
+    return { cand: [...top, ...tie].map(x => x.n), top: top.map(x => x.n), ambiguous: tie.length > 0, cut };
+  };
+  const f = rank(d.statF, g.front.n);
+  const b = g.back ? rank(d.statB, g.back.n) : { cand: [], top: [], ambiguous: false, cut: 0 };
+  trend.pick = {
+    front: f.cand, back: b.cand,
+    pickedF: f.ambiguous ? [] : f.top.slice(),
+    pickedB: b.ambiguous ? [] : b.top.slice(),
+    ambiguousF: f.ambiguous, ambiguousB: b.ambiguous,
+    cutF: f.cut, cutB: b.cut
+  };
+  trend.notice = {
+    cls: 'loaded',
+    text: `已按近 ${d.total} 期出现次数生成候选：${g.front.label} ${f.cand.length} 个` +
+      (f.ambiguous ? '（同频次并列，闪烁待选）' : '') +
+      (g.back ? `、${g.back.label} ${b.cand.length} 个` + (b.ambiguous ? '（并列待选）' : '') : '') +
+      '。在最近一期下方新增的候选行点选到规则数量，再点「保存至历次录入」。'
+  };
+}
+function togglePredict(area, n) {
+  const p = trend.pick; if (!p || !trend.data) return;
+  const g = GAMES[trend.data.gameCode];
+  const arr = area === 'f' ? p.pickedF : p.pickedB;
+  const need = area === 'f' ? g.front.n : (g.back?.n || 0);
+  const i = arr.indexOf(n);
+  if (i >= 0) arr.splice(i, 1);
+  else if (arr.length < need) arr.push(n);
+  else { openModal('超出数量', `<p>最多选 ${need} 个，请先取消一个再选。</p>`); return; }
+  arr.sort((a, b) => a - b);
+}
+async function savePredict() {
+  const p = trend.pick, d = trend.data; if (!p || !d) return;
+  if (!predictOk.value) { openModal('提示', '<p>请先把候选号码点选到该彩种规则要求的前区/后区数量，再保存。</p>'); return; }
+  try {
+    await api.addTicket({
+      gameCode: d.gameCode, period: autoPeriod(),
+      numbers: { front: [...p.pickedF], back: [...p.pickedB] },
+      amount: '2', inputType: '走势推荐'
+    });
+    await loadAll();
+    const per = autoPeriod();
+    trend.pick = null;
+    trend.notice = { cls: 'loaded', text: `已保存到「历次录入」，期号记为 ${per}（日期标识，非真实期号），可用查询窗口与任意一期比对。` };
+    openModal('已保存', `<p>该组号码已保存至「历次录入」，期号 ${esc(per)} 为日期标识而非真实期号。</p>`);
+  } catch (e) { openModal('错误', `<p>${esc(e.message)}</p>`); }
+}
+/* 鼠标移动时横纵行列同时高亮，清晰指示当前单元格 */
+function clearTrendHi() {
+  document.querySelectorAll('table.trend td.hi-row,table.trend td.hi-col,table.trend td.hi-cell')
+    .forEach(x => x.classList.remove('hi-row', 'hi-col', 'hi-cell'));
+}
+function onTrendHover(e) {
+  const td = e.target.closest?.('td'); if (!td) return;
+  const table = td.closest('table.trend');
+  if (!table || table.classList.contains('stat-tbl')) return;
+  const tbody = table.tBodies[0]; if (!tbody || !tbody.contains(td)) return;
+  clearTrendHi();
+  const col = td.cellIndex;
+  td.parentElement.querySelectorAll('td').forEach(x => x.classList.add('hi-row'));
+  tbody.querySelectorAll('tr').forEach(r => { const c = r.cells[col]; if (c) c.classList.add('hi-col'); });
+  td.classList.add('hi-cell');
+}
 async function trendSync() {
   trend.busy = true; trend.notice = { cls: '', text: `正在同步 ${GAMES[trend.game].name} 官方最近 ${trend.limit} 期开奖结果…` };
   try {
@@ -712,7 +851,7 @@ onMounted(async () => {
           <div class="card-h"><div class="card-t">选择彩种</div></div>
           <div class="games"><div v-for="(g,k) in games" :key="k" class="game" :class="{on:entry.game===k}" @click="pickGame(k)">{{ g.name }}</div></div>
           <div class="row" style="margin-top:6px">
-            <div class="col"><label class="fl">期号</label><input class="inp" v-model="entry.period" placeholder="如 2024150"></div>
+            <div class="col"><label class="fl">期号（选填）</label><input class="inp" v-model="entry.period" placeholder="留空自动记为 #日期#"></div>
             <div class="col"><label class="fl">金额（元）</label><input class="inp" v-model="entry.amount" type="number" min="0" step="1"></div>
           </div>
           <div style="margin-top:14px"><label class="fl">{{ cfgFront.label }}（选 {{ cfgFront.n }} 个）</label>
@@ -743,6 +882,17 @@ onMounted(async () => {
           <div class="kv"><div class="k">号码构成</div><div class="v">{{ gameInfo.structure }}</div><div class="k">号码范围</div><div class="v">{{ gameInfo.range }}</div><div class="k">奖级规则</div><div class="v">{{ gameInfo.levels }}</div></div>
           <div class="alert a-warn" style="margin-top:14px">扫码识票得到的是<b>票号</b>，不是投注号码。号码请手动点选录入，避免误判。</div>
         </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-h"><div class="card-t">本次录入记录</div><div class="card-sub">{{ entrySession.records.length }} 组 · 期号已保留，可继续录入下一组</div></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>金额</th><th>录入时间</th><th>最近结果</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="t in entrySession.records" :key="t.id"><td>{{ gameName(t.gameCode) }}</td><td class="mono">{{ t.period }}</td><td class="nums-cell"><Balls :game-code="t.gameCode" :front="t.numbers.front" :back="t.numbers.back||[]" tight/></td><td>¥{{ t.amount }}</td><td class="meta">{{ t.createdAt }}</td><td><span v-if="lastQuery(t.id)" class="badge" :class="lastQuery(t.id).prize&&lastQuery(t.id).prize!==0?'b-win':'b-gray'">{{ lastQuery(t.id).level }}</span><span v-else class="meta">未查询</span></td><td><button class="btn btn-sm" @click="openQueryDialog(t)">查询</button></td></tr>
+            <tr v-if="!entrySession.records.length"><td colspan="7" class="meta">本次尚未录入。保存一组后，这里会显示记录并保留期号，可继续录入同期的多组号码。</td></tr>
+          </tbody>
+        </table></div>
+        <div class="hint">期号留空时自动记为 <b>#当天日期#</b> 形式，用于区别真实开奖期号；此类记录可用「查询」按钮与任意历史期号比对。</div>
       </div>
     </section>
 
@@ -971,6 +1121,7 @@ onMounted(async () => {
         <div class="form-row">
           <span class="meta">彩种</span><select class="inp" v-model="trend.game" @change="onTrendChange"><option v-for="(g,k) in games" :key="k" :value="k">{{ g.name }}</option></select>
           <span class="meta">显示期数</span><select class="inp" v-model="trend.limit" @change="onTrendChange"><option value="30">30</option><option value="50">50</option><option value="100">100</option></select>
+          <span class="meta">期号排序</span><select class="inp" v-model="trend.sort"><option value="desc">倒序（新→旧）</option><option value="asc">正序（旧→新）</option></select>
           <button class="btn btn-p" :disabled="trend.busy" @click="trendSync">同步官方最近 N 期</button>
           <button class="btn" :disabled="trend.busy" @click="trendSina">从新浪补齐近 100 期</button>
           <button class="btn" @click="trendOpen">在新浪打开原图 ↗</button>
@@ -979,8 +1130,8 @@ onMounted(async () => {
         <div v-if="trend.notice" class="draw-hint" :class="trend.notice.cls">{{ trend.notice.text }}</div>
       </div>
       <div class="card">
-        <div class="card-h"><div class="card-t">{{ trendTitle }}</div><div class="card-sub">{{ trendSub }}</div></div>
-        <div v-if="trend.data" class="trend-wrap"><table class="trend">
+        <div class="card-h"><div class="card-t">{{ trendTitle }}</div><div class="form-row"><button class="btn btn-p btn-sm" :disabled="!trend.data" @click="trendPredict">随机生成</button><div class="card-sub">{{ trendSub }}</div></div></div>
+        <div v-if="trend.data" class="trend-wrap"><table class="trend" @mouseover="onTrendHover" @mouseleave="clearTrendHi">
           <thead>
             <tr><th rowspan="2">期号</th><th rowspan="2">开奖号码</th>
               <th class="area-f" :colspan="trend.data.colsF.length">{{ games[trend.data.gameCode].front.label }}分布（{{ games[trend.data.gameCode].front.min }}–{{ games[trend.data.gameCode].front.max }}）</th>
@@ -989,17 +1140,35 @@ onMounted(async () => {
             <tr><th v-for="n in trend.data.colsF" :key="'tf'+n">{{ pad2(n) }}</th><th v-for="n in trend.data.colsB" :key="'tb'+n">{{ pad2(n) }}</th><th>和值</th><th>奇:偶</th></tr>
           </thead>
           <tbody>
-            <tr v-for="r in trend.data.rows" :key="r.period">
-              <td class="period">{{ r.period }}</td>
-              <td class="nums">{{ fmtNums(r.front) }}<span v-if="r.back.length"> / {{ fmtNums(r.back) }}</span></td>
-              <td v-for="c in r.fCells" :key="'cf'+r.period+c.n" :class="{'tb-cont':c.cont}"><span v-if="c.hit" class="tb-ball" :class="games[trend.data.gameCode].front.cls">{{ pad2(c.n) }}</span><span v-else class="tb-omit">{{ c.omit }}</span></td>
-              <td v-for="(c,i) in r.bCells" :key="'cb'+r.period+c.n" :class="[{'tb-cont':c.cont},{sep:i===0}]"><span v-if="c.hit" class="tb-ball" :class="games[trend.data.gameCode].back.cls">{{ pad2(c.n) }}</span><span v-else class="tb-omit">{{ c.omit }}</span></td>
-              <td>{{ r.sum }}</td><td>{{ r.odd }}:{{ r.front.length-r.odd }}</td>
-            </tr>
+            <template v-for="(r,ri) in trendDisplayRows" :key="r.__predict ? 'predict' : r.period">
+              <tr v-if="r.__predict && trend.pick" class="predict-row"><td class="period predict-label">随机生成<span class="predict-tag">候选</span></td>
+                <td class="nums predict-act">
+                  <div class="predict-count">已选 {{ trend.pick.pickedF.length }}/{{ trendCfg.front.n }}<template v-if="trendCfg.back"> + {{ trend.pick.pickedB.length }}/{{ trendCfg.back.n }}</template></div>
+                  <div class="predict-btns"><button class="btn btn-p btn-sm" :disabled="!predictOk" @click="savePredict">保存至历次录入</button> <button class="btn btn-sm" @click="trend.pick=null">取消</button></div>
+                </td>
+                <td v-for="n in trend.data.colsF" :key="'pf'+n">
+                  <span v-if="trend.pick.front.includes(n)" class="tb-ball predict-ball" :class="[trendCfg.front.cls, trend.pick.pickedF.includes(n)?'on':'', trend.pick.ambiguousF?'flash':'']" :title="'出现 '+statAppear('f',n)+' 次，点击选择/取消'" @click="togglePredict('f',n)">{{ pad2(n) }}</span>
+                  <span v-else class="tb-omit">·</span>
+                </td>
+                <td v-for="(n,i) in trend.data.colsB" :key="'pb'+n" :class="{sep:i===0}">
+                  <span v-if="trend.pick.back.includes(n)" class="tb-ball predict-ball" :class="[trendCfg.back.cls, trend.pick.pickedB.includes(n)?'on':'', trend.pick.ambiguousB?'flash':'']" :title="'出现 '+statAppear('b',n)+' 次，点击选择/取消'" @click="togglePredict('b',n)">{{ pad2(n) }}</span>
+                  <span v-else class="tb-omit">·</span>
+                </td>
+                <td>{{ trend.pick.pickedF.length ? trend.pick.pickedF.reduce((a,b)=>a+b,0) : '—' }}</td>
+                <td>{{ trend.pick.pickedF.length ? trend.pick.pickedF.filter(x=>x%2===1).length + ':' + (trend.pick.pickedF.length - trend.pick.pickedF.filter(x=>x%2===1).length) : '—' }}</td>
+              </tr>
+              <tr v-else>
+                <td class="period">{{ r.period }}</td>
+                <td class="nums">{{ fmtNums(r.front) }}<span v-if="r.back.length"> / {{ fmtNums(r.back) }}</span></td>
+                <td v-for="c in r.fCells" :key="'cf'+r.period+c.n" :class="{'tb-cont':c.cont}"><span v-if="c.hit" class="tb-ball" :class="trendCfg.front.cls">{{ pad2(c.n) }}</span><span v-else class="tb-omit">{{ c.omit }}</span></td>
+                <td v-for="(c,i) in r.bCells" :key="'cb'+r.period+c.n" :class="[{'tb-cont':c.cont},{sep:i===0}]"><span v-if="c.hit" class="tb-ball" :class="trendCfg.back.cls">{{ pad2(c.n) }}</span><span v-else class="tb-omit">{{ c.omit }}</span></td>
+                <td>{{ r.sum }}</td><td>{{ r.odd }}:{{ r.front.length-r.odd }}</td>
+              </tr>
+            </template>
             <tr v-if="!trend.data.rows.length"><td :colspan="4+trend.data.colsF.length+trend.data.colsB.length" class="meta">该彩种暂无开奖数据。点击上方「同步官方最近 N 期」或「从新浪补齐」后即可查看走势。</td></tr>
           </tbody>
         </table></div>
-        <div class="hint"><b>实心球</b> = 该期开出　<b>灰色数字</b> = 当前遗漏（连续未开出期数）　<b>竖线</b> = 与下方相邻期同一号码连号　<b>和值 / 奇数</b> = 前区号码形态。表格可横向滚动。</div>
+        <div class="hint"><b>实心球</b> = 该期开出　<b>灰色数字</b> = 当前遗漏（连续未开出期数）　<b>竖线</b> = 与相邻期同一号码连号（倒序看下方、正序看上方）　<b>和值 / 奇数</b> = 前区号码形态。鼠标移动时当前行、列与单元格同步高亮；点「随机生成」按历史出现次数取最高频候选，同频次并列超出规则数量会闪烁提示人工取舍。表格可横向滚动。</div>
       </div>
       <div class="card" v-if="trend.data">
         <div class="card-h"><div class="card-t">号码统计</div><div class="card-sub">出现次数 / 平均遗漏 / 最大遗漏 / 当前遗漏</div></div>
@@ -1111,6 +1280,19 @@ onMounted(async () => {
   <div class="modal"><div class="modal-h"><span>{{ modal?.title || '提示' }}</span><span class="x" @click="modal=null">×</span></div>
     <div class="modal-b" v-html="modal?.body || ''"></div>
     <div class="modal-f"><button class="btn btn-p" @click="modal=null">知道了</button></div>
+  </div>
+</div>
+
+<div class="mask" :class="{show:queryDlg.show}" @click.self="queryDlg.show=false">
+  <div class="modal qdlg"><div class="modal-h"><span>查询 · 选择比对期号</span><span class="x" @click="queryDlg.show=false">×</span></div>
+    <div class="modal-b">
+      <div v-if="queryDlg.ticket" class="qdlg-num"><span class="meta">本组号码</span><Balls :game-code="queryDlg.ticket.gameCode" :front="queryDlg.ticket.numbers.front" :back="queryDlg.ticket.numbers.back||[]" tight/></div>
+      <label class="fl">选择要比对的开奖期号</label>
+      <select class="inp" v-model="queryDlg.period"><option v-for="p in queryDlg.options" :key="p" :value="p">{{ p }}</option></select>
+      <div class="qdlg-tip">默认是录入的期号（须为本机已有的有效期号）。录入的号码只是一组常用数据，可与任意一期开奖结果比对，原记录不变；结果会写入「查询结果」留痕。</div>
+      <div v-if="!queryDlg.options.length" class="alert a-warn">该彩种暂无开奖数据，请先到「开奖数据」页联网获取。</div>
+    </div>
+    <div class="modal-f"><button class="btn btn-p" :disabled="queryDlg.busy||!queryDlg.options.length" @click="doQueryDialog">开始比对</button> <button class="btn" @click="queryDlg.show=false">取消</button></div>
   </div>
 </div>
 </div>

@@ -54,6 +54,14 @@
 - **添加/编辑开奖数据**：「期号（自定义输入）」移入与「彩种 / 期号来源」同一 `.row`（`#periodManual` 作为第三个 `.col`），仅手工输入模式显示。
 - **基本走势图**：`css/style.css` 中 `.trend-wrap` 与 `table.trend` 行高、内边距、字号、号码球、连线加大，区域上下更舒展；横向仍可滚动。
 
+## V0.10 期号选填、任意期号比对与走势图辅助选号
+
+与正式版 1:1 同步，**原型仍不联网**，数据落在 localStorage：
+
+- **号码录入**：期号改为「期号（选填）」，留空用 `autoPeriod()` 生成 `#YYYYMMDD#`；`clearEntry()` 保留期号、`saveTicket()` / `saveAndQuery()` 回填生效期号（`renderEntry()` 把状态同步回输入框），可连续录入多组。页面下方新增「本次录入记录」卡片（`renderSession()`），每行带「查询」按钮；`css/style.css` 中 `.ball` / `.balls.wide .ball` / `.tb-ball` 字号各加大 2px。
+- **查询小窗口**：`openQueryDialog(id)` 复用 `openModal()` 注入本组号码球、期号下拉（默认有效期号，否则最新一期）与「开始比对 / 取消」；`doQueryDialog(id)` 按所选期号取 `DB.draws` 比对并写 `DB.queries`，`requery()` 改为打开该窗口。
+- **基本走势图**：`trendHover()` / `trendLeave()` 做行、列、单元格十字高亮；`#trendSort` 提供正反排序，`trendRows()` 在正序时重算连号；`trendPredict()` 按 `statF` / `statB` 的 `appear` 取高频候选，并列超量时置 `ambiguous` 让 `predictRowHtml()` 给候选球加 `flash` 闪烁，插入最近一期下方；`togglePredict()` 点选、`savePredict()` 校验数量后写入 `DB.tickets`（`INPUT_TYPE='走势推荐'`）。
+
 ## 关于扫码解码
 
 彩票票面编码规则官方未公开。扫码解码**只能得到票号/序列号/特征码，不能直接解出投注号码**。投注号码需手动点选录入；拍照 OCR 识别作为后续阶段。

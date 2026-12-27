@@ -51,19 +51,20 @@ router.delete('/draws/:id', async (req, res) => {
   try { await dao.deleteDraw(req.params.id); ok(res, { deleted: true }); } catch (e) { fail(res, e); }
 });
 
-/* 查询匹配：核心链路 */
+/* 查询匹配：核心链路。period 可选——录入的号码只是常用的一组数据，可与任意一期比对 */
 router.post('/query', async (req, res) => {
   try {
     const { ticketId } = req.body;
     const tickets = await dao.listTickets();
     const ticket = tickets.find(t => t.id === ticketId);
     if (!ticket) return fail(res, new Error('找不到这张票'));
-    const draw = await dao.getDraw(ticket.gameCode, ticket.period);
-    if (!draw) return ok(res, { matched: false, message: '该期开奖数据尚未录入' });
+    const period = String(req.body.period || ticket.period).trim();
+    const draw = await dao.getDraw(ticket.gameCode, period);
+    if (!draw) return ok(res, { matched: false, message: '所选期号尚无开奖数据' });
     const m = match(ticket, draw);
     const q = {
       id: randomUUID().replace(/-/g, ''), ticketId: ticket.id,
-      gameCode: ticket.gameCode, period: ticket.period,
+      gameCode: ticket.gameCode, period,
       drawNumbers: draw.numbers, hit: m.hit, level: m.level, prize: m.prize
     };
     await dao.insertQuery(q);

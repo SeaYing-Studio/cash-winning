@@ -171,7 +171,7 @@ label.fl{font-size:12.5px;color:var(--text2);display:block;margin-bottom:5px}
 .balls.tight .ball{width:20px;height:20px;font-size:9.5px;border-width:1px}
 .balls.tight .ball.digit{width:20px;height:20px;border-radius:3px}
 .nums-cell{min-width:120px;max-width:196px}
-.ball{width:30px;height:30px;border-radius:50%;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;font-size:12.5px;background:var(--surface);transition:.12s}
+.ball{width:30px;height:30px;border-radius:50%;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;font-size:14.5px;background:var(--surface);transition:.12s}
 .ball:hover{transform:scale(1.08)}
 .ball.red.sel{background:var(--ball-red);border-color:var(--ball-red);color:#fff}
 .ball.blue.sel{background:var(--ball-blue);border-color:var(--ball-blue);color:#fff}
@@ -242,7 +242,7 @@ table.trend th.area-b{background:#E9F1FC;color:#1B5EA8}
 table.trend td.period{font-family:Consolas,monospace;font-size:11px;background:var(--surface-2);position:sticky;left:0;z-index:1}
 table.trend td.nums{font-family:Consolas,monospace;font-size:10.5px;color:var(--muted);min-width:112px;text-align:left;padding-left:5px;position:sticky;left:62px;z-index:1;background:var(--surface-2)}
 table.trend td.sep{border-left:2px solid var(--border)}
-.tb-ball{display:inline-flex;width:22px;height:22px;border-radius:50%;align-items:center;justify-content:center;color:#fff;font-size:10.5px;font-weight:600;line-height:1}
+.tb-ball{display:inline-flex;width:22px;height:22px;border-radius:50%;align-items:center;justify-content:center;color:#fff;font-size:12.5px;font-weight:600;line-height:1}
 .tb-ball.red{background:var(--ball-red)}
 .tb-ball.blue{background:var(--ball-blue)}
 .tb-ball.digit{background:var(--ball-digit);border-radius:3px}
@@ -289,7 +289,7 @@ table.trend td.stat-lb{background:var(--surface-3);font-weight:600;color:var(--t
 
 /* 开奖数据页前区：单行铺满，窗口变窄时自适应折行 */
 .balls.wide{gap:5px}
-.balls.wide .ball{width:28px;height:28px;font-size:12px}
+.balls.wide .ball{width:28px;height:28px;font-size:14px}
 .balls.wide .ball.digit{border-radius:5px}
 /* 随机规则行：窄卡片内保持单行 */
 .rule-row{gap:5px;padding:6px 8px}
@@ -342,3 +342,24 @@ table.trend td.stat-lb{background:var(--surface-3);font-weight:600;color:var(--t
 .notice-item .v a:hover{text-decoration:underline}
 .notice-note{margin-top:10px;padding:8px 11px;border-radius:var(--r-sm);background:var(--info-bg);color:var(--on-info);border:1px solid var(--info-line);font-size:12px;line-height:1.75}
 .notice-empty{padding:12px 14px;border:1px dashed var(--border);border-radius:var(--r-sm);background:var(--surface-2);color:var(--text2);font-size:12px;line-height:1.8}
+
+/* ---- V0.10 走势图十字高亮 / 随机生成候选行 / 查询小窗口 ---- */
+table.trend tbody tr td.hi-row{background:color-mix(in srgb,var(--primary) 10%,var(--surface))!important}
+table.trend tbody tr td.hi-col{background:color-mix(in srgb,var(--primary) 16%,var(--surface))!important}
+table.trend tbody tr td.hi-cell{background:color-mix(in srgb,var(--primary) 30%,var(--surface))!important;box-shadow:inset 0 0 0 2px var(--primary);font-weight:700;color:var(--text)}
+.predict-row td{background:var(--primary-ll)!important;border-color:var(--primary-l)}
+.predict-label{font-weight:600!important;color:var(--primary-d)!important;white-space:nowrap}
+.predict-tag{display:inline-block;margin-left:5px;padding:0 5px;border-radius:3px;background:var(--primary);color:var(--on-primary);font-size:10px;font-weight:500}
+.predict-act{white-space:normal!important;min-width:150px;text-align:left!important}
+.predict-count{font-size:10.5px;color:var(--text2);margin-bottom:4px;font-variant-numeric:tabular-nums}
+.predict-btns{display:flex;gap:5px;flex-wrap:wrap}
+.tb-ball.predict-ball{cursor:pointer;opacity:.32;transition:.15s}
+.tb-ball.predict-ball:hover{opacity:.75;transform:scale(1.12)}
+.tb-ball.predict-ball.on{opacity:1;box-shadow:0 0 0 2px var(--primary)}
+.tb-ball.predict-ball.flash{animation:predictFlash 1s ease-in-out infinite}
+@keyframes predictFlash{0%,100%{box-shadow:0 0 0 2px var(--primary);opacity:1}50%{box-shadow:0 0 0 5px var(--primary-l);opacity:.45}}
+.qdlg{width:min(420px,92vw)}
+.qdlg .modal-b{padding:16px 20px;line-height:1.7}
+.qdlg .inp{width:100%}
+.qdlg-num{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+.qdlg-tip{margin-top:10px;font-size:11.5px;color:var(--faint);line-height:1.7}

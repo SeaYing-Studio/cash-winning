@@ -8,6 +8,8 @@
   let DB=load();
   let page='dashboard';
   let curGame='ssq',selF=[],selB=[],entryPeriod='',entryAmount='2',entryResult=null;
+  /* 本次录入会话：一次可连续录入多组（相同期号）；走势图随机生成的候选行 */
+  let sessionTickets=[],trendPick=null;
   let drawGame='ssq',drawSelF=[],drawSelB=[],drawPeriod='',editDrawId=null;
   let periodMode='auto',drawMonth='';
   /* 已存开奖数据：显示行数可设置，默认 10 条；偏好存在浏览器本地 */
@@ -21,6 +23,11 @@
   function persist(){save(DB)}
   function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
   function gameName(g){return GAMES[g]?GAMES[g].name:g}
+  /** 期号选填：留空时以「前后加标识」的当前日期代替，明确区别于官方真实期号 */
+  function autoPeriod(){
+    const d=new Date();
+    return '#'+d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'#';
+  }
   function getDraw(g,p){return DB.draws.find(d=>d.gameCode===g&&d.period===p)}
   function getTicket(id){return DB.tickets.find(t=>t.id===id)}
   function prizeText(p){return p&&p!==0?(typeof p==='number'?'¥'+p:'浮动'):'—'}
@@ -148,6 +155,8 @@
     return {my:t.numbers,hitF:m.hitF,hitB:m.hitB};
   }
   function renderEntry(){
+    /* 把录入期号状态同步回输入框：保存后保留期号，换彩种/清空时同步清空 */
+    const ep=document.getElementById('entryPeriod');if(ep)ep.value=entryPeriod;
     document.getElementById('gameTabs').innerHTML=Object.keys(GAMES).map(k=>`<div class="game ${k===curGame?'on':''}" onclick="pickGame('${k}')">${GAMES[k].name}</div>`).join('');
     const g=GAMES[curGame];
     document.getElementById('frontLabel').textContent=g.front.label+'（选 '+g.front.n+' 个）';
@@ -161,11 +170,12 @@
     const lv=g.levels.map(l=>`${l.name} ${l.c} → ${typeof l.amt==='number'?'¥'+l.amt:l.amt}`).join('；');
     document.getElementById('gameInfo').innerHTML=`<div class="k">号码构成</div><div class="v">${g.front.label} ${g.front.n} 个${g.back?' + '+g.back.label+' '+g.back.n+' 个':''}</div><div class="k">号码范围</div><div class="v">${g.front.min}–${g.front.max}${g.back?' / '+g.back.min+'–'+g.back.max:''}</div><div class="k">奖级规则</div><div class="v">${lv}</div>`;
     const box=document.getElementById('entryResult');
-    if(!entryResult){box.innerHTML='';return}
+    if(!entryResult){box.innerHTML='';renderSession();return}
     const r=entryResult;
     box.innerHTML=`<div class="result ${r.prize&&r.prize!==0?'win':''}"><div class="meta">开奖号码：${fmtNums(r.draw.front)}${r.draw.back&&r.draw.back.length?' / '+fmtNums(r.draw.back):''}</div><div style="margin-top:6px" class="meta">命中：${esc(r.m.hit)}</div><div class="lv">${esc(r.m.level)}</div><div class="amt">${prizeText(r.m.prize)}</div><div class="meta">查询时间 ${esc(r.at)} · 仅供参考，以官方公布为准</div></div>`;
     renderBalls('frontBalls',g.front,selF,r.m.hitF,'selFront');
     if(g.back)renderBalls('backBalls',g.back,selB,r.m.hitB,'selBack');
+    renderSession();
   }
   function syncEntryInputs(){
     const p=document.getElementById('entryPeriod'),a=document.getElementById('entryAmount');
@@ -180,30 +190,43 @@
     else if(arr.length<cfg.n)arr.push(v);
     else{openModal('超出数量',`<p>${cfg.label}最多选 ${cfg.n} 个。</p>`);return}
   }
-  function clearEntry(){selF=[];selB=[];entryPeriod='';entryAmount='2';entryResult=null;renderEntry()}
+  /** 清空只重置号码与金额，保留本次录入的期号，便于连续录入同期的多组号码 */
+  function clearEntry(){selF=[];selB=[];entryAmount='2';entryResult=null;renderEntry()}
   function readEntry(){
     syncEntryInputs();
     const g=GAMES[curGame];
-    if(!entryPeriod.trim()){openModal('提示','请填写期号');return null}
     if(selF.length!==g.front.n){openModal('提示',`${g.front.label}需选 ${g.front.n} 个，当前 ${selF.length} 个`);return null}
     if(g.back&&selB.length!==g.back.n){openModal('提示',`${g.back.label}需选 ${g.back.n} 个，当前 ${selB.length} 个`);return null}
-    return {period:entryPeriod.trim(),amount:entryAmount};
+    return {period:entryPeriod.trim()||autoPeriod(),amount:entryAmount};
   }
   function makeTicket(v){return {id:uid(),gameCode:curGame,period:v.period,numbers:{front:[...selF],back:[...selB]},amount:v.amount,inputType:'手动',barcodeRaw:'',scanDecode:'',createdAt:now(),note:''}}
+  function rememberSession(t){sessionTickets.unshift(t);renderSession()}
   function saveTicket(){
     const v=readEntry();if(!v)return;
-    DB.tickets.unshift(makeTicket(v));persist();openModal('已保存',`<p>号码已保存到「历次录入」。</p>`);clearEntry();
+    const t=makeTicket(v);DB.tickets.unshift(t);persist();rememberSession(t);entryPeriod=v.period;clearEntry();
   }
   function saveAndQuery(){
     const v=readEntry();if(!v)return;
     const d=getDraw(curGame,v.period);
-    if(!d){openModal('暂无开奖数据',`<p>该期开奖数据尚未录入，请先到「开奖数据」页添加，再回来查询。</p>`);return}
-    const t=makeTicket(v);DB.tickets.unshift(t);
+    if(!d){openModal('暂无开奖数据','<p>该期开奖数据尚未录入；也可保存后用下方记录的「查询」按钮选择任意历史期号比对。</p>');return}
+    const t=makeTicket(v);DB.tickets.unshift(t);rememberSession(t);
     const m=match(t,d);
     DB.queries.unshift({id:uid(),ticketId:t.id,gameCode:curGame,period:v.period,drawNumbers:d.numbers,hit:m.hit,level:m.level,prize:m.prize,queriedAt:now()});
-    persist();entryResult={m,draw:d.numbers,at:now()};renderEntry();
+    persist();entryResult={m,draw:d.numbers,at:now()};entryPeriod=v.period;selF=[];selB=[];renderEntry();
   }
-  window.pickGame=pickGame;window.selFront=selFront;window.selBack=selBack;window.clearEntry=clearEntry;window.saveTicket=saveTicket;window.saveAndQuery=saveAndQuery;
+  /* 本次录入记录：页面下方展示，行内「查询」按钮与历次录入页一致 */
+  function renderSession(){
+    const c=document.getElementById('sessionCount'),tb=document.getElementById('sessionTable');
+    if(!tb)return;
+    if(c)c.textContent=sessionTickets.length+' 组 · 期号已保留，可继续录入下一组';
+    const rows=sessionTickets.map(t=>{
+      const g=GAMES[t.gameCode],q=DB.queries.find(x=>x.ticketId===t.id);
+      const myBalls='<div class="balls tight">'+showBalls(g.front,t.numbers.front)+(g.back?showBalls(g.back,t.numbers.back):'')+'</div>';
+      return `<tr><td>${gameName(t.gameCode)}</td><td class="mono">${esc(t.period)}</td><td class="nums-cell">${myBalls}</td><td>¥${esc(t.amount)}</td><td class="meta">${esc(t.createdAt)}</td><td>${q?`<span class="badge ${q.prize&&q.prize!==0?'b-win':'b-gray'}">${esc(q.level)}</span>`:'<span class="meta">未查询</span>'}</td><td><button class="btn btn-sm" onclick="openQueryDialog('${t.id}')">查询</button></td></tr>`;
+    }).join('');
+    tb.innerHTML='<thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>金额</th><th>录入时间</th><th>最近结果</th><th>操作</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7" class="meta">本次尚未录入。保存一组后，这里会显示记录并保留期号，可继续录入同期的多组号码。</td></tr>')+'</tbody>';
+  }
+  window.pickGame=pickGame;window.selFront=selFront;window.selBack=selBack;window.clearEntry=clearEntry;window.saveTicket=saveTicket;window.saveAndQuery=saveAndQuery;window.renderSession=renderSession;
 
   /* ---------- 开奖数据 ---------- */
   function renderDraws(){
@@ -457,10 +480,96 @@
     const k=cls==='digit'?'digit':cls;
     return `<td class="${c.cont?'tb-cont ':''}${sep?'sep':''}">${c.hit?`<span class="tb-ball ${k}">${pad2(c.n)}</span>`:`<span class="tb-omit">${c.omit}</span>`}</td>`;
   }
-  function renderTrend(){
+  /* 期号正反排序：正序（旧→新）时连号改为「与上方相邻（更新）一期同号」 */
+  function trendRows(t,sort){
+    const rows=t.rows.slice();
+    if(sort!=='asc')return rows;
+    const rev=rows.reverse();
+    return rev.map((r,j)=>{
+      const newer=rev[j-1],fh=new Set(newer?newer.front:[]),bh=new Set(newer?newer.back:[]);
+      return Object.assign({},r,{
+        fCells:r.fCells.map(c=>Object.assign({},c,{cont:c.hit&&fh.has(c.n)})),
+        bCells:r.bCells.map(c=>Object.assign({},c,{cont:c.hit&&bh.has(c.n)}))
+      });
+    });
+  }
+  /* 按当前走势图数据，取出现次数（历史概率）最高的一组数字 */
+  function trendPredict(){
     const gs=document.getElementById('trendGame'),ls=document.getElementById('trendLimit');
-    if(!gs.options.length)gs.innerHTML=Object.keys(GAMES).map(k=>`<option value="${k}">${GAMES[k].name}</option>`).join('');
     const game=gs.value||'ssq',limit=Number(ls.value)||30;
+    const t=buildTrend({gameCode:game,draws:DB.draws,limit});
+    if(!t.rows.length){trendHint('该彩种暂无开奖数据，请先同步后再随机生成。');return}
+    const g=GAMES[game];
+    const rank=(arr,need)=>{
+      const sorted=arr.slice().sort((a,b)=>b.appear-a.appear||a.n-b.n).filter(x=>x.appear>0);
+      const cut=sorted[need-1]?sorted[need-1].appear:0;
+      const top=sorted.slice(0,need),tie=sorted.slice(need).filter(x=>cut>0&&x.appear===cut);
+      return {cand:top.concat(tie).map(x=>x.n),top:top.map(x=>x.n),ambiguous:tie.length>0,cut:cut};
+    };
+    const f=rank(t.statF,g.front.n),b=g.back?rank(t.statB,g.back.n):{cand:[],top:[],ambiguous:false,cut:0};
+    trendPick={game:game,front:f.cand,back:b.cand,pickedF:f.ambiguous?[]:f.top.slice(),pickedB:b.ambiguous?[]:b.top.slice(),ambiguousF:f.ambiguous,ambiguousB:b.ambiguous,cutF:f.cut,cutB:b.cut};
+    trendHint(`已按近 ${t.total} 期出现次数生成候选：${g.front.label} ${f.cand.length} 个`+(f.ambiguous?'（同频次并列，闪烁待选）':'')+(g.back?`、${g.back.label} ${b.cand.length} 个`+(b.ambiguous?'（并列待选）':''):'')+'。在最近一期下方新增的候选行点选到规则数量，再点「保存至历次录入」。','loaded');
+    renderTrend();
+  }
+  function togglePredict(area,n){
+    if(!trendPick)return;
+    const g=GAMES[document.getElementById('trendGame').value];
+    const arr=area==='f'?trendPick.pickedF:trendPick.pickedB;
+    const need=area==='f'?g.front.n:(g.back?g.back.n:0);
+    const i=arr.indexOf(n);
+    if(i>=0)arr.splice(i,1);
+    else if(arr.length<need)arr.push(n);
+    else{openModal('超出数量',`<p>最多选 ${need} 个，请先取消一个再选。</p>`);return}
+    arr.sort((a,b)=>a-b);renderTrend();
+  }
+  function predictOk(){
+    if(!trendPick)return false;
+    const g=GAMES[document.getElementById('trendGame').value];
+    return trendPick.pickedF.length===g.front.n&&(!g.back||trendPick.pickedB.length===g.back.n);
+  }
+  function savePredict(){
+    if(!trendPick)return;
+    if(!predictOk()){openModal('提示','<p>请先把候选号码点选到该彩种规则要求的前区/后区数量，再保存。</p>');return}
+    const game=document.getElementById('trendGame').value,per=autoPeriod();
+    const t={id:uid(),gameCode:game,period:per,numbers:{front:trendPick.pickedF.slice(),back:trendPick.pickedB.slice()},amount:'2',inputType:'走势推荐',barcodeRaw:'',scanDecode:'',createdAt:now(),note:''};
+    DB.tickets.unshift(t);persist();trendPick=null;
+    trendHint('已保存到「历次录入」，期号记为 '+per+'（日期标识，非真实期号），可用查询窗口与任意一期比对。','loaded');
+    renderTrend();
+    openModal('已保存',`<p>该组号码已保存至「历次录入」，期号 ${esc(per)} 为日期标识而非真实期号。</p>`);
+  }
+  function cancelPredict(){trendPick=null;renderTrend()}
+  /* 鼠标移动时横纵行列同时高亮，清晰指示当前单元格 */
+  function trendLeave(){
+    document.querySelectorAll('table.trend td.hi-row,table.trend td.hi-col,table.trend td.hi-cell').forEach(x=>x.classList.remove('hi-row','hi-col','hi-cell'));
+  }
+  function trendHover(e){
+    const td=e.target.closest?e.target.closest('td'):null;if(!td)return;
+    const table=td.closest('table.trend');if(!table||table.classList.contains('stat-tbl'))return;
+    const tbody=table.tBodies[0];if(!tbody||!tbody.contains(td))return;
+    trendLeave();
+    const col=td.cellIndex;
+    Array.prototype.forEach.call(td.parentElement.querySelectorAll('td'),x=>x.classList.add('hi-row'));
+    Array.prototype.forEach.call(tbody.querySelectorAll('tr'),r=>{const c=r.cells[col];if(c)c.classList.add('hi-col')});
+    td.classList.add('hi-cell');
+  }
+  function predictRowHtml(t,g){
+    const p=trendPick;if(!p)return '';
+    const appear=(area,n)=>{const a=area==='f'?t.statF:t.statB,x=a.find(s=>s.n===n);return x?x.appear:0};
+    const ball=(n,area,cls,sel,amb)=>`<span class="tb-ball predict-ball ${cls} ${sel?'on':''} ${amb?'flash':''}" title="出现 ${appear(area,n)} 次，点击选择/取消" onclick="togglePredict('${area}',${n})">${pad2(n)}</span>`;
+    let h='<tr class="predict-row"><td class="period predict-label">随机生成<span class="predict-tag">候选</span></td>';
+    h+='<td class="nums predict-act"><div class="predict-count">已选 '+p.pickedF.length+'/'+g.front.n+(g.back?' + '+p.pickedB.length+'/'+g.back.n:'')+'</div>';
+    h+='<div class="predict-btns"><button class="btn btn-p btn-sm" '+(predictOk()?'':'disabled')+' onclick="savePredict()">保存至历次录入</button> <button class="btn btn-sm" onclick="cancelPredict()">取消</button></div></td>';
+    h+=t.colsF.map(n=>`<td>${p.front.indexOf(n)>=0?ball(n,'f',g.front.cls,p.pickedF.indexOf(n)>=0,p.ambiguousF):'<span class="tb-omit">·</span>'}</td>`).join('');
+    h+=t.colsB.map((n,i)=>`<td class="${i===0?'sep':''}">${p.back.indexOf(n)>=0?ball(n,'b',g.back.cls,p.pickedB.indexOf(n)>=0,p.ambiguousB):'<span class="tb-omit">·</span>'}</td>`).join('');
+    const odd=p.pickedF.filter(x=>x%2===1).length;
+    h+='<td>'+(p.pickedF.length?p.pickedF.reduce((a,b)=>a+b,0):'—')+'</td><td>'+(p.pickedF.length?odd+':'+(p.pickedF.length-odd):'—')+'</td></tr>';
+    return h;
+  }
+  function renderTrend(){
+    const gs=document.getElementById('trendGame'),ls=document.getElementById('trendLimit'),ss=document.getElementById('trendSort');
+    if(!gs.options.length)gs.innerHTML=Object.keys(GAMES).map(k=>`<option value="${k}">${GAMES[k].name}</option>`).join('');
+    const game=gs.value||'ssq',limit=Number(ls.value)||30,sort=ss?ss.value:'desc';
+    if(trendPick&&trendPick.game!==game)trendPick=null;
     const g=GAMES[game];
     const t=buildTrend({gameCode:game,draws:DB.draws,limit});
     document.getElementById('trendTitle').textContent=g.name+' · 基本走势';
@@ -473,12 +582,16 @@
     h+=t.colsB.map(n=>`<th>${pad2(n)}</th>`).join('');
     h+='<th>和值</th><th>奇:偶</th></tr></thead><tbody>';
     if(!t.rows.length)h+='<tr><td colspan="'+(4+t.colsF.length+t.colsB.length)+'" class="meta">该彩种暂无开奖数据。正式版可在上方「同步官方最近 N 期」或「从新浪补齐」后查看走势。</td></tr>';
-    for(const r of t.rows){
+    const rows=trendRows(t,sort),at=sort==='asc'?rows.length:1;
+    for(let i=0;i<rows.length;i++){
+      if(i===at&&trendPick)h+=predictRowHtml(t,g);
+      const r=rows[i];
       h+=`<tr><td class="period">${esc(r.period)}</td><td class="nums">${fmtNums(r.front)}${r.back.length?' / '+fmtNums(r.back):''}</td>`;
       h+=r.fCells.map(c=>trendCell(c,g.front.cls,false)).join('');
-      h+=r.bCells.map((c,i)=>trendCell(c,g.back.cls,i===0)).join('');
+      h+=r.bCells.map((c,i2)=>trendCell(c,g.back.cls,i2===0)).join('');
       h+=`<td>${r.sum}</td><td>${r.odd}:${r.front.length-r.odd}</td></tr>`;
     }
+    if(at>=rows.length&&trendPick)h+=predictRowHtml(t,g);
     h+='</tbody>';
     document.getElementById('trendTable').innerHTML=h;
     // 统计表
@@ -489,6 +602,7 @@
     }
     document.getElementById('trendStat').innerHTML=s+'</tbody>';
   }
+  window.trendPredict=trendPredict;window.togglePredict=togglePredict;window.savePredict=savePredict;window.cancelPredict=cancelPredict;window.trendHover=trendHover;window.trendLeave=trendLeave;
   function trendHint(text,cls){const h=document.getElementById('trendHint');if(h){h.className='draw-hint '+(cls||'');h.textContent=text}}
   function protoTrendSync(){
     trendHint(`正式版将从中国福彩网 / 中国体彩网同步 ${GAMES[document.getElementById('trendGame').value].name} 最近 ${document.getElementById('trendLimit').value} 期官方开奖结果，写入本机 Oracle 后走势图自动刷新。`,'loaded');
@@ -649,15 +763,36 @@
     }).join('');
     document.getElementById('ticketTable').innerHTML=`<thead><tr><th>彩种</th><th>期号</th><th>我的号码</th><th>金额</th><th>录入方式</th><th>录入时间</th><th>最近结果</th><th>操作</th></tr></thead><tbody>${rows||'<tr><td colspan="8" class="meta">暂无录入记录</td></tr>'}</tbody>`;
   }
-  function requery(id){
-    const t=getTicket(id),d=getDraw(t.gameCode,t.period);
-    if(!d){openModal('暂无开奖数据',`<p>该期开奖数据尚未录入，请先到「开奖数据」页添加。</p>`);return}
-    const m=match(t,d);
-    DB.queries.unshift({id:uid(),ticketId:t.id,gameCode:t.gameCode,period:t.period,drawNumbers:d.numbers,hit:m.hit,level:m.level,prize:m.prize,queriedAt:now()});
-    persist();expandedTicketId=id;renderTickets();
+  /* 查询小窗口：录入的号码只是一组常用数据，可与任意历史期号比对 */
+  function openQueryDialog(id){
+    const t=getTicket(id);if(!t)return;
+    const options=DB.draws.filter(d=>d.gameCode===t.gameCode).map(d=>d.period)
+      .slice().sort((a,b)=>String(b).localeCompare(String(a),undefined,{numeric:true}));
+    const period=options.indexOf(t.period)>=0?t.period:(options[0]||'');
+    const g=GAMES[t.gameCode];
+    const balls='<div class="balls tight">'+showBalls(g.front,t.numbers.front)+(g.back?showBalls(g.back,t.numbers.back):'')+'</div>';
+    const body='<div class="qdlg"><div class="qdlg-num"><span class="meta">本组号码</span>'+balls+'</div>'+
+      '<label class="fl">选择要比对的开奖期号</label>'+
+      '<select class="inp" id="queryDlgPeriod">'+options.map(p=>`<option value="${esc(p)}" ${p===period?'selected':''}>${esc(p)}</option>`).join('')+'</select>'+
+      '<div class="qdlg-tip">默认是录入的期号（须为已有的有效期号）。录入的号码只是一组常用数据，可与任意一期开奖结果比对，原记录不变；结果写入「查询结果」留痕。</div>'+
+      (options.length?'':'<div class="alert a-warn">该彩种暂无开奖数据，请先到「开奖数据」页添加。</div>')+
+      `<div class="qdlg-actions"><button class="btn btn-p" onclick="doQueryDialog('${id}')">开始比对</button> <button class="btn" onclick="closeModal()">取消</button></div></div>`;
+    openModal('查询 · 选择比对期号',body);
   }
+  function doQueryDialog(id){
+    const t=getTicket(id);if(!t)return;
+    const el=document.getElementById('queryDlgPeriod'),p=el?el.value:'';
+    if(!p){openModal('暂无开奖数据','<p>该彩种暂无开奖数据，请先到「开奖数据」页添加。</p>');return}
+    const d=getDraw(t.gameCode,p);
+    if(!d){openModal('暂无开奖数据','<p>所选期号暂无开奖数据。</p>');return}
+    const m=match(t,d);
+    DB.queries.unshift({id:uid(),ticketId:t.id,gameCode:t.gameCode,period:p,drawNumbers:d.numbers,hit:m.hit,level:m.level,prize:m.prize,queriedAt:now()});
+    persist();expandedTicketId=id;renderTickets();renderSession();
+    openModal('比对完成',`<p>与第 <b>${esc(p)}</b> 期开奖号比对：<b>${esc(m.level)}</b> · ${prizeText(m.prize)}</p><p class="meta">${esc(m.hit)}；结果已留痕，可在「查询结果」页查看。</p>`);
+  }
+  function requery(id){openQueryDialog(id)}
   function delTicket(id){if(!confirm('删除这张票？相关查询结果也会一并删除'))return;DB.tickets=DB.tickets.filter(t=>t.id!==id);DB.queries=DB.queries.filter(q=>q.ticketId!==id);if(expandedTicketId===id)expandedTicketId=null;persist();renderTickets()}
-  window.requery=requery;window.delTicket=delTicket;window.renderTickets=renderTickets;
+  window.requery=requery;window.openQueryDialog=openQueryDialog;window.doQueryDialog=doQueryDialog;window.delTicket=delTicket;window.renderTickets=renderTickets;
 
   /* ---------- 查询结果 ---------- */
   function renderQueries(){

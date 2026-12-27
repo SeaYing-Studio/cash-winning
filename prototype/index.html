@@ -131,7 +131,7 @@
           <div class="card-h"><div class="card-t">选择彩种</div></div>
           <div class="games" id="gameTabs"></div>
           <div class="row" style="margin-top:6px">
-            <div class="col"><label class="fl">期号</label><input class="inp" id="entryPeriod" placeholder="如 2024150"></div>
+            <div class="col"><label class="fl">期号（选填）</label><input class="inp" id="entryPeriod" placeholder="留空自动记为 #日期#"></div>
             <div class="col"><label class="fl">金额（元）</label><input class="inp" id="entryAmount" type="number" min="0" step="1" value="2"></div>
           </div>
           <div style="margin-top:14px"><label class="fl" id="frontLabel"></label><div class="balls" id="frontBalls"></div></div>
@@ -149,6 +149,11 @@
           <div class="kv" id="gameInfo"></div>
           <div class="alert a-warn" style="margin-top:14px">扫码识票得到的是<b>票号</b>，不是投注号码。号码请手动点选录入，避免误判。</div>
         </div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="card-h"><div class="card-t">本次录入记录</div><div class="card-sub" id="sessionCount"></div></div>
+        <div class="tbl-wrap"><table id="sessionTable"></table></div>
+        <div class="hint">期号留空时自动记为 <b>#当天日期#</b> 形式，用于区别真实开奖期号；此类记录可用「查询」按钮与任意历史期号比对。</div>
       </div>
     </section>
 
@@ -299,6 +304,7 @@
         <div class="form-row">
           <span class="meta">彩种</span><select class="inp" id="trendGame" onchange="renderTrend()"></select>
           <span class="meta">显示期数</span><select class="inp" id="trendLimit" onchange="renderTrend()"><option>30</option><option>50</option><option>100</option></select>
+          <span class="meta">期号排序</span><select class="inp" id="trendSort" onchange="renderTrend()"><option value="desc">倒序（新→旧）</option><option value="asc">正序（旧→新）</option></select>
           <button class="btn btn-p" onclick="protoTrendSync()">同步官方最近 N 期</button>
           <button class="btn" onclick="protoTrendSina()">从新浪补齐近 100 期</button>
           <button class="btn" onclick="protoTrendOpen()">在新浪打开原图 ↗</button>
@@ -307,9 +313,9 @@
         <div class="draw-hint empty" id="trendHint">原型不联网；点击上方按钮可查看正式版的补齐行为与数据源说明。</div>
       </div>
       <div class="card">
-        <div class="card-h"><div class="card-t" id="trendTitle">双色球 · 基本走势</div><div class="card-sub" id="trendSub"></div></div>
-        <div class="trend-wrap"><table class="trend" id="trendTable"></table></div>
-        <div class="hint"><b>实心球</b> = 该期开出　<b>灰色数字</b> = 当前遗漏（连续未开出期数）　<b>竖线</b> = 与下方相邻期同一号码连号　<b>和值 / 奇数</b> = 前区号码形态。表格可横向滚动。</div>
+        <div class="card-h"><div class="card-t" id="trendTitle">双色球 · 基本走势</div><div class="form-row"><button class="btn btn-p btn-sm" onclick="trendPredict()">随机生成</button><div class="card-sub" id="trendSub"></div></div></div>
+        <div class="trend-wrap"><table class="trend" id="trendTable" onmouseover="trendHover(event)" onmouseleave="trendLeave()"></table></div>
+        <div class="hint"><b>实心球</b> = 该期开出　<b>灰色数字</b> = 当前遗漏（连续未开出期数）　<b>竖线</b> = 与相邻期同一号码连号（倒序看下方、正序看上方）　<b>和值 / 奇数</b> = 前区号码形态。鼠标移动时当前行、列与单元格同步高亮；点「随机生成」按历史出现次数取最高频候选，同频次并列超出规则数量会闪烁提示人工取舍。表格可横向滚动。</div>
       </div>
       <div class="card">
         <div class="card-h"><div class="card-t">号码统计</div><div class="card-sub">出现次数 / 平均遗漏 / 最大遗漏 / 当前遗漏</div></div>
